@@ -16,9 +16,11 @@ const ProgramParser = (() => {
 
   // ---------- VOCABULAIRE ----------
   // Sert à trouver le muscle, et à distinguer un exercice sans chiffre d'une remarque. Le premier motif reconnu gagne.
+  // « shared » : le muscle dépend des gens, celui du titre passe avant.
   const EXERCISES = [
     [/\b(leg curl|ischio|roumain|rdl|good morning|nordic|jambes? tendues?)/, 'Ischio-jambiers'],
-    [/\b(hip thrust|fessier|glute|abduct|adduct|pont|kickback fess)/, 'Fessiers'],
+    [/\b(hip thrust|fessier|glute|abduct|pont|kickback fess)/, 'Fessiers'],
+    [/\badduct/, 'Fessiers', 'shared'],
     [/\b(mollets? (debout|assis|presse)|extensions? (des )?mollets?|calf|calves)/, 'Mollets'],
     [/\b(crunch|gainage|planche|plank|abdo|releves? (de )?(jambe|genou|buste)|russian|sit up|roue|leg raise|mountain climber)/, 'Abdominaux'],
     [/\b(poignets?|wrist|avant bras|farmer)/, 'Avant-bras'],
@@ -46,6 +48,9 @@ const ProgramParser = (() => {
     bra: null, arm: null, jambe: null, leg: null, avant: null, trapeze: 'Dos', lombaire: 'Dos'
   };
 
+  // Ce qui peut accompagner un muscle dans un titre : « Dos largeur », « Pecs / Triceps A », « Jambes lourd (lundi) »
+  const TITLE_WORDS = /^([a-f]|et|and|day|jour|le|du|de|largeur|epaisseur|lourd|leger|force|volume|hypertrophie|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)$/;
+
   const DAYS = 'lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|monday|tuesday|wednesday|thursday|friday|saturday|sunday';
   // Un titre de séance
   const SESSION = new RegExp(`^(seance|session|jour|day|j ?\\d|entrainement|workout|training|routine|programme|${DAYS}|push|pull|legs|leg day|upper|lower|full ?body|half ?body|haut|bas|ppl)\\b`);
@@ -68,6 +73,8 @@ const ProgramParser = (() => {
   const TIME = String.raw`(?:\d{1,3}\s*-\s*)?\d{1,3}\s*(?:(?:min|mn|')\s*\d{2}(?:\s*s(?:ec)?)?|secondes?|sec|s|"|''|minutes?|min|mn|'|m[èe]tres?|m)(?![\p{L}\d])`;
   const MAX = String.raw`(?:max(?:i|imum)?|amrap|(?:à l')?[ée]chec|failure)(?!\p{L})`;
   const REPS = `(?:${TIME}|${MAX}|${LIST})`;
+  const DROP = String.raw`(?:d[ée]gressi(?:ve|f)s?|drop[ -]?sets?)(?!\p{L})`;
+  const LAST = String.raw`(?:(?:la |en )?derni[èe]re?(?: s[ée]rie)?|last(?: set)?)`;
   const REST = String.raw`(?:\d{1,3}\s*(?:-|à)\s*)?\d{1,3}\s*(?:(?:minutes?|min|mn|m|'|:)\s*\d{2}(?!\d)(?:\s*(?:secondes?|sec|s|"))?|minutes?|min|mn|m|''|'|secondes?|sec|s|")(?![\p{L}\d])`;
   const REST_WORD = String.raw`(?:temps de repos|repos|r[ée]cup[ée]ration|r[ée]cup|rest|pause|r)(?!\p{L})`;
 
@@ -89,6 +96,7 @@ const ProgramParser = (() => {
   function readReps(text) {
     const value = text.trim().toLowerCase();
     if (new RegExp(`^${MAX}$`, 'iu').test(value)) return { reps: ['max'] };
+    if (value === 'dégressive') return { reps: [value] };
     if (new RegExp(`^${TIME}$`, 'iu').test(value)) {
       return { reps: [value.replace(/\s+/g, '').replace(/(\d)(secondes?|sec|s|"|'')$/, '$1 s').replace(/(minutes?|min|mn|')(?=\d|$)/, ' min ').replace(/m[eè]tres?$|m$/, ' m').trim()] };
     }
@@ -103,9 +111,9 @@ const ProgramParser = (() => {
   const BULLET = /^\s*(?:[-*•·▪◦‣►▶➤>=–—#]+(?!\d)|\[[ xX✓]?\]|\(?\d{1,2}[.)](?=\s*\D)|\d{1,2}\/\s|\d{1,2}\s?-\s(?=\p{L})|\d{1,2}[.)]\s|[A-Ea-e]\d?[.)]\s|(?:exercice|exo|ex)\s*\d*\s*[:.)-]|s[ée]rie\s*(?:n°)?\s*\d+\s*[:.)-]?)\s*/iu;
 
   function normalize(line) {
-    let text = line.slice(0, 300).replace(/[\u00a0\u202f\t]/g, ' ').replace(/[×✕✖*]/g, 'x').replace(/[–—−]/g, '-').replace(/[’‘´`]/g, "'").replace(/[“”″]/g, '"')
+    let text = line.slice(0, 300).replace(/\*\*|__/g, ' ').replace(/[\u00a0\u202f\t]/g, ' ').replace(/[×✕✖*]/g, 'x').replace(/[–—−]/g, '-').replace(/[’‘´`]/g, "'").replace(/[“”″]/g, '"')
       .replace(/′/g, "'").replace(/(?:->|→|=>|➡)/g, ' : ').replace(/[\p{Extended_Pictographic}\ufe0f\u20e3\u200d]/gu, ' ').replace(/(\d)\s*x\s*\(?\s*(?=\d|max)/gi, '$1x');
-    if (/^\s*[*•-]/.test(line)) text = text.replace(/^\s*[x-]\s*/, ' ');
+    if (/^\s*(\*(?!\*)|[•-])/.test(line)) text = text.replace(/^\s*[x-]\s*/, ' ');
     for (let before = ''; before !== text;) { before = text; text = text.replace(BULLET, ''); }
     return text.trim();
   }
@@ -129,8 +137,9 @@ const ProgramParser = (() => {
       let list = read.reps;
       // « 2x12/10 » : une valeur pour chacune des deux séries. « 3x8/10 » : une fourchette.
       if (read.pair && count === 2 && /\//.test(reps)) list = read.pair;
-      if (side) list = list.map((r) => `${r} ${side.replace(/^\//, 'par ').replace(/\s+/g, ' ').trim()}`);
-      groups.push({ at, count: Math.max(count || 0, list.length > 1 ? list.length : 0) || null, reps: list, weight: weight ?? read.weight ?? null });
+      const each = side && side.replace(/^\//, 'par ').replace(/\s+/g, ' ').trim();
+      if (each) list = list.map((r) => `${r} ${each}`);
+      groups.push({ at, side: each, count: Math.max(count || 0, list.length > 1 ? list.length : 0) || null, reps: list, weight: weight ?? read.weight ?? null });
     };
 
     // Ce qu'Agoge ne sait pas garder : signalé dans l'aperçu
@@ -148,6 +157,11 @@ const ProgramParser = (() => {
     take(String.raw`${REST_WORD}\s*(?:de|entre (?:les |chaque )?s[ée]ries?)?\s*[:=]?\s*(${REST}|\d{2,3}(?!\d|\s*kg))(?:\s*entre (?:les |chaque )?s[ée]ries?)?`, setRest);
     take(String.raw`(${REST})\s*(?:de\s*)?${REST_WORD}(?:\s*entre (?:les |chaque )?s[ée]ries?)?`, setRest);
     take(String.raw`(?:poids du corps|poids de corps|pdc|bodyweight|bw)(?!\p{L})`, () => {});
+
+    // « dernière en dégressif », « + 1 dégressive »
+    let lastDrop = false;
+    take(`(?:${LAST}\\s*(?:en\\s*|:\\s*)?${DROP}|${DROP}\\s*(?:sur |à )?(?:la )?${LAST})`, () => { lastDrop = true; });
+    take(`(\\d{1,2})\\s*(?:x|${SERIES})?\\s*(?:en\\s*)?${DROP}`, ([count], at) => add(at, Number(count), 'dégressive'));
 
     // 80kg x 8 x 3, puis 80kg x 8, 8, 7
     take(`(${N})\\s*(${KG})\\s*x\\s*(${COUNT})\\s*x\\s*(\\d{1,2})(?!\\d)`, ([weight, unit, reps, count], at) => add(at, Number(count), reps, toKg(weight, unit)));
@@ -204,6 +218,9 @@ const ProgramParser = (() => {
     }
 
     mergeWeights(groups.sort((a, b) => a.at - b.at), weights);
+    // « 2x6-8 + 1x10-12 par jambe » : la précision vaut pour toutes les séries
+    const [side] = groups.map((g) => g.side).filter(Boolean);
+    if (side) groups.filter((g) => !g.side && /\d$/.test(g.reps[0])).forEach((g) => { g.reps = g.reps.map((r) => `${r} ${side}`); });
 
     const pieces = text.split(/¦+/).map(clean).filter(Boolean);
     const words = pieces.filter((piece) => /\p{L}{2}/u.test(piece));
@@ -214,7 +231,7 @@ const ProgramParser = (() => {
       if (EQUIPMENT.test(plain(piece))) name = `${name} ${piece}`;
       else ignored.push(piece);
     }
-    return { name, groups: mergeCounts(groups), rest, weights: groups.length ? [] : weights.flatMap((w) => w.values), ignored: ignored.filter((piece) => /[\p{L}\d]{2}|\d/u.test(piece)) };
+    return { name, groups: mergeCounts(groups), lastDrop, rest, weights: groups.length ? [] : weights.flatMap((w) => w.values), ignored: ignored.filter((piece) => /[\p{L}\d]{2}|\d/u.test(piece)) };
   }
 
   // Retire la ponctuation et les petits mots restés aux deux bouts
@@ -252,8 +269,8 @@ const ProgramParser = (() => {
     }, []);
   }
 
-  function toSets(groups) {
-    return groups.flatMap(({ count, reps, weight }) => {
+  function toSets(groups, lastDrop) {
+    const sets = groups.flatMap(({ count, reps, weight }) => {
       const loads = [].concat(weight ?? 0);
       const total = Math.min(count || Math.max(1, reps.length), MAX_SETS);
       // Deux charges pour plus de deux séries : une fourchette, on part de la plus légère
@@ -263,6 +280,9 @@ const ProgramParser = (() => {
         target_weight: perSet ? loads[Math.min(i, loads.length - 1)] : loads[0]
       }));
     }).slice(0, MAX_SETS);
+    const last = sets[sets.length - 1];
+    if (lastDrop) last.target_reps = [last.target_reps, 'dégressive'].filter(Boolean).join(' ').slice(0, MAX_REPS_TEXT);
+    return sets;
   }
 
   // ---------- TABLEAUX (Excel, Sheets, Notion) ----------
@@ -302,7 +322,7 @@ const ProgramParser = (() => {
   // ---------- TITRES ----------
   // Les muscles d'un titre comme « Pecs / Triceps », ou null si ce n'en est pas un
   function musclesOf(line) {
-    const words = singular(line.replace(/\d+/g, ' ')).split(' ').filter((w) => !['et', 'and', 'day', 'jour', 'le', 'du', 'de', ''].includes(w));
+    const words = singular(line.replace(/\d+/g, ' ')).split(' ').filter((w) => w && !TITLE_WORDS.test(w));
     if (!words.length || !words.every((w) => w in MUSCLES)) return null;
     return [...new Set(words.map((w) => MUSCLES[w]))].filter(Boolean);
   }
@@ -330,6 +350,30 @@ const ProgramParser = (() => {
     return { type: 'text', title, parsed };
   }
 
+  // « – Pecs / Triceps » avec « Pecs » et « Triceps » dessous : marque les titres de séance et ceux qui sont
+  // à l'intérieur d'une séance. Ne marque rien quand tous les titres se ressemblent.
+  function markLevels(lines) {
+    const sign = ({ line }) => (/^\s*(#+|\*\*|[-–—]|[*•·▪◦‣►▶➤>])/.exec(line) || ['', ''])[1].replace(/[–—]/, '-');
+    const alone = (item) => item === lines[0] || lines[lines.indexOf(item) - 1].type === 'blank';
+    const titles = lines.filter((l) => l.type === 'session' || l.type === 'muscles');
+    if (!titles.length) return;
+
+    // Un signe que seuls les titres portent, pas les exercices
+    const main = sign(titles[0]);
+    const signed = main ? lines.filter((l) => l.type !== 'blank' && sign(l) === main) : [];
+    if (signed.length > 1 && signed.every((l) => titles.includes(l) || (l.type === 'text' && alone(l)))
+      && titles.every((l) => l.type === 'muscles' || signed.includes(l))) {
+      titles.forEach((l) => { l.level = 'section'; });
+      signed.forEach((l) => { l.level = 'session'; });
+      return;
+    }
+    // Des titres après une ligne vide, d'autres collés à ce qui précède
+    const apart = titles.filter(alone);
+    if (apart.length > 1 && apart.length < titles.length && titles.every((l) => l.type === 'muscles')) {
+      titles.forEach((l) => { l.level = apart.includes(l) ? 'session' : 'section'; });
+    }
+  }
+
   // ---------- TOUT LE TEXTE ----------
   // library : exercices déjà connus d'Agoge, pour reprendre leur nom exact et leur muscle
   function parse(source, library = []) {
@@ -345,7 +389,8 @@ const ProgramParser = (() => {
 
     const sessions = [];
     const ignored = [];
-    const hasSessions = lines.some((l) => l.type === 'session');
+    markLevels(lines);
+    const hasSessions = lines.some((l) => l.type === 'session' || (l.type === 'text' && l.level));
     let week = '';
     let muscle = null;
     let current = null;
@@ -357,27 +402,28 @@ const ProgramParser = (() => {
       exercise = null;
       muscle = null;
     };
-    const addExercise = ({ name, groups, rest, weights, ignored: notes }) => {
+    const addExercise = ({ name, groups, lastDrop, rest, weights, ignored: notes }) => {
       if (!current) open('Programme importé');
       const full = expand(name);
       const match = byName.get(singular(full));
+      const [, own, shared] = known(full) || [];
       exercise = {
         name: (match ? match.name : capitalize(full)).slice(0, 255),
-        muscle_group: (match && match.muscle_group) || (musclesOf(full) || [])[0] || (known(full) || [])[1] || muscle || null,
-        rest_seconds: rest, defaultRest: match && match.rest_seconds, groups: [...groups], weights
+        muscle_group: (match && match.muscle_group) || (musclesOf(full) || [])[0] || (shared && muscle) || own || muscle || null,
+        rest_seconds: rest, defaultRest: match && match.rest_seconds, groups: [...groups], lastDrop, weights
       };
       current.exercises.push(exercise);
       ignored.push(...notes.map((text) => `${exercise.name} : ${text}`));
     };
 
     lines.forEach((item, i) => {
-      const { type, title, parsed } = item;
+      const { type, title, parsed, level } = item;
       if (type === 'blank') return;
       if (type === 'week') { week = capitalize(title); current = null; return; }
-      if (type === 'session') { open(title); return; }
+      if (type === 'session' || (type === 'text' && level)) { open(title); return; }
       if (type === 'section') { exercise = null; muscle = null; return; }
       if (type === 'muscles') {
-        if (!hasSessions) open(title);
+        if (level ? level === 'session' : !hasSessions) open(title);
         exercise = null;
         muscle = item.muscles.length === 1 ? item.muscles[0] : null;
         return;
@@ -386,6 +432,7 @@ const ProgramParser = (() => {
       if (type === 'sets') {
         if (exercise) {
           exercise.groups = mergeCounts([...exercise.groups, ...parsed.groups]);
+          exercise.lastDrop = exercise.lastDrop || parsed.lastDrop;
           exercise.weights.push(...parsed.weights);
           exercise.rest_seconds = parsed.rest ?? exercise.rest_seconds;
         } else if (current && parsed.rest) current.rest = parsed.rest;
@@ -406,7 +453,7 @@ const ProgramParser = (() => {
       exercises: s.exercises.slice(0, MAX_EXERCISES).map((ex) => {
         const sets = ex.groups.length ? ex.groups : [{ count: 3, reps: [], weight: null }];
         if (ex.weights.length) sets.filter((g) => g.weight === null).forEach((g) => { g.weight = ex.weights; });
-        return { name: ex.name, muscle_group: ex.muscle_group, rest_seconds: Math.min(ex.rest_seconds || s.rest || ex.defaultRest || 90, 900), sets: toSets(sets) };
+        return { name: ex.name, muscle_group: ex.muscle_group, rest_seconds: Math.min(ex.rest_seconds || s.rest || ex.defaultRest || 90, 900), sets: toSets(sets, ex.lastDrop) };
       })
     }));
     for (const s of sessions) ignored.push(...s.exercises.slice(MAX_EXERCISES).map((ex) => ex.name));

@@ -92,6 +92,9 @@ const SessionsPage = (() => {
     return [...groups];
   }
 
+  // "8-10 reps", mais "max" ou "10 par jambe"
+  const repsLabel = (reps) => (/\d$/.test(reps) ? `${reps} reps` : reps);
+
   // "2× 6-8 reps + 1× 12 reps"
   function targetText(sets) {
     const parts = [];
@@ -101,7 +104,7 @@ const SessionsPage = (() => {
       if (last && last.reps === set.target_reps) last.count++;
       else parts.push({ reps: set.target_reps, count: 1 });
     }
-    return parts.map((p) => `${p.count}× ${p.reps} reps`).join(' + ') || `${sets.length} séries`;
+    return parts.map((p) => `${p.count}× ${repsLabel(p.reps)}`).join(' + ') || `${sets.length} séries`;
   }
 
   const isDone = (set) => Number(set.done) === 1 || set.reps > 0;
@@ -315,7 +318,7 @@ const SessionsPage = (() => {
           </label>
         </div>
         ${set.target_reps || before ? html`<p class="muted">${[
-          set.target_reps && `Objectif : ${set.target_reps} reps${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}`,
+          set.target_reps && `Objectif : ${repsLabel(set.target_reps)}${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}`,
           before && `Dernière fois : ${load(before)}`
         ].filter(Boolean).join('. ')}.</p>` : ''}
         <button type="submit" class="btn btn-primary btn-block">Valider et lancer le repos</button>
@@ -410,9 +413,8 @@ Jeudi : jambes
 Squat 5x5 à 100 kg
 Presse : 3 séries de 12`;
 
-  // "4 × 8-10 reps à 80 kg", "12, 10, 8 reps à 30 kg", "3 × 10 reps à 60 kg, puis 5 reps à 90 kg"
+  // "4 × 8-10 reps à 80 kg", "12, 10, 8 reps à 30 kg", "2 × 6-8 reps, puis 1 × 10-12 reps"
   function describeSets(sets) {
-    const label = (reps) => (/\d$/.test(reps) ? `${reps} reps` : reps);
     const load = (weight) => (weight > 0 ? ` à ${num(weight, 2)} kg` : '');
     const groups = [];
     for (const { target_reps: reps, target_weight: weight } of sets) {
@@ -421,12 +423,13 @@ Presse : 3 séries de 12`;
       else groups.push({ reps, weight, count: 1 });
     }
     const [first] = groups;
-    if (groups.length > 1 && groups.every((group) => group.reps && group.weight === first.weight)) {
-      return label(sets.map((set) => set.target_reps).join(', ')) + load(first.weight);
+    const single = groups.length > 1 && groups.every((group) => group.count === 1);
+    if (single && groups.every((group) => group.reps && group.weight === first.weight)) {
+      return repsLabel(sets.map((set) => set.target_reps).join(', ')) + load(first.weight);
     }
     return groups.map(({ reps, weight, count }) => {
-      const times = count > 1 || groups.length === 1 ? `${count} × ` : '';
-      return (reps ? times + label(reps) : `${count} série${count > 1 ? 's' : ''}`) + load(weight);
+      const times = single ? '' : `${count} × `;
+      return (reps ? times + repsLabel(reps) : `${count} série${count > 1 ? 's' : ''}`) + load(weight);
     }).join(', puis ');
   }
 

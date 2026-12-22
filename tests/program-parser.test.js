@@ -43,6 +43,9 @@ test('les façons courantes d’écrire séries, répétitions et charge', () =>
     'Squat 3x10 à 60 kg, 1x5 à 90 kg': '3x10@60 1x5@90',
     'Squat 60kg x 10, 80kg x 8': '1x10@60 1x8@80',
     'Fentes 3x10 par jambe 2x12kg': '3x10 par jambe@12',
+    'Fentes 2x6-8 + 1x10-12 par jambe': '2x6-8 par jambe 1x10-12 par jambe',
+    'Leg extension : 2×12-15 + 1 dégressive': '2x12-15 1xdégressive',
+    'Écarté 3x12 (dernière dégressive)': '2x12 1x12 dégressive',
     'Tractions 4 x max': '4xmax',
     'Gainage 3x45s': '3x45 s',
     'Bench press 4 sets of 6-8 @ 185 lbs': '4x6-8@84',
@@ -81,6 +84,46 @@ SÉANCE C
   ]);
   // Rien ne disparaît en silence
   assert.deepEqual(ignored, ['Développé couché : RPE 8', 'Penser à bien serrer les omoplates']);
+});
+
+test('des titres de muscles à l’intérieur d’une séance ne la coupent pas', () => {
+  const notes = `– Pectoraux / Triceps A
+Pectoraux
+Chest press : 2×6-8 + 1×10-12
+Triceps
+Extension unilatérale poulie : 3×12
+
+– Dos largeur
+Tirage prise large : 3×8
+
+- Jambes
+Quadriceps
+Adducteurs : 2×12-15
+Presse : 3×10
+Mollets / Abdos
+Mollets debout : 3×15
+Gainage : 3 séries`;
+  const expected = [
+    ['Pectoraux / Triceps A', 'Chest press', 'Extension unilatérale poulie'],
+    ['Dos largeur', 'Tirage prise large'],
+    ['Jambes', 'Adducteurs', 'Presse', 'Mollets debout', 'Gainage']
+  ];
+  const variants = {
+    'tiret devant les titres': notes,
+    'sans ligne vide': notes.replace(/\n\n/g, '\n'),
+    'sans tiret': notes.replace(/^[–-] /gm, ''),
+    'en gras': notes.replace(/^[–-] (.*)$/gm, '**$1**'),
+    'exercices avec une puce': notes.replace(/^(?=.*[×:])/gm, '• '),
+    'une ligne vide partout': notes.replace(/\n/g, '\n\n')
+  };
+  for (const [label, text] of Object.entries(variants)) {
+    const { sessions, ignored } = parse(text);
+    assert.deepEqual(sessions.map((s) => [s.name, ...s.exercises.map((ex) => ex.name)]), expected, label);
+    assert.deepEqual(ignored, [], label);
+  }
+  // Le titre donne le muscle quand le nom ne le dit pas, ou quand les avis divergent
+  assert.deepEqual(parse(notes).sessions.flatMap((s) => s.exercises.map((ex) => ex.muscle_group)),
+    ['Pectoraux', 'Triceps', 'Dos', 'Quadriceps', 'Quadriceps', 'Mollets', 'Abdominaux']);
 });
 
 test('les séries écrites sous le nom de l’exercice', () => {
