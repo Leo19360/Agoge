@@ -101,13 +101,33 @@ h3 { font-size: 19px; letter-spacing: .02em; }
 .accent { color: var(--accent); font-weight: 600; font-size: 15px; }
 .agoge-icon { width: 1em; height: 1em; flex: none; }
 
-/* Le gorille spartiate, coloré par le thème */
-.mark {
-  display: inline-block;
-  flex: none;
+/* Le gorille spartiate, coloré par le thème : la tête suit la couleur du texte,
+   le cimier prend --crest s'il est défini, sinon la même couleur */
+.mark { position: relative; display: inline-block; flex: none; }
+.mark::before, .mark::after { content: ''; position: absolute; inset: 0; }
+.mark::before {
   background: currentColor;
-  -webkit-mask: url('/icons/mark.png') center / contain no-repeat;
-  mask: url('/icons/mark.png') center / contain no-repeat;
+  -webkit-mask: url('/icons/mark-head.svg') center / contain no-repeat;
+  mask: url('/icons/mark-head.svg') center / contain no-repeat;
+}
+.mark::after {
+  background: var(--crest, currentColor);
+  -webkit-mask: url('/icons/mark-crest.svg') center / contain no-repeat;
+  mask: url('/icons/mark-crest.svg') center / contain no-repeat;
+}
+
+/* Nom en lettres taillées, pour le thème Spartiate.
+   Les autres thèmes gardent leur propre police de titre. */
+[data-theme="noir"] .wordmark {
+  display: inline-block;
+  height: .8em;
+  aspect-ratio: 2064 / 700;
+  overflow: hidden;
+  text-indent: 200%;
+  white-space: nowrap;
+  background: currentColor;
+  -webkit-mask: url('/icons/wordmark.svg') left center / contain no-repeat;
+  mask: url('/icons/wordmark.svg') left center / contain no-repeat;
 }
 
 /* ---------- 3. STRUCTURE ---------- */
@@ -127,7 +147,7 @@ h3 { font-size: 19px; letter-spacing: .02em; }
   letter-spacing: .1em;
   text-transform: uppercase;
 }
-.brand .mark { width: 32px; height: 32px; color: var(--accent); }
+.brand .mark { width: 34px; height: 34px; --crest: var(--brand); }
 
 #view { padding: 18px 18px calc(var(--nav-h) + var(--safe-b) + 32px); max-width: 1180px; }
 
@@ -386,7 +406,7 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; padding: 0; a
 /* Connexion */
 .auth { min-height: 100dvh; display: grid; align-content: center; gap: 28px; padding: 32px 22px; }
 .auth-brand { position: relative; }
-.auth-brand .mark { width: 92px; height: 92px; color: var(--accent); margin-bottom: 14px; }
+.auth-brand .mark { width: 104px; height: 104px; --crest: var(--brand); margin-bottom: 14px; }
 .auth-brand h1, .auth-brand p { position: relative; z-index: 1; }
 .auth-brand h1 { font-size: 64px; letter-spacing: .05em; }
 .auth-brand p { margin-top: 10px; color: var(--dim); font-size: 18px; }
@@ -396,7 +416,7 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; padding: 0; a
 @media (min-width: 900px) {
   .auth { grid-template-columns: 1.15fr 1fr; gap: 0; padding: 0; align-content: stretch; }
   .auth-brand { display: flex; flex-direction: column; justify-content: flex-end; padding: 56px; background: var(--brand); color: var(--on-brand); overflow: hidden; clip-path: polygon(0 0, 100% 0, calc(100% - 90px) 100%, 0 100%); }
-  .auth-brand .mark { position: absolute; top: 50%; right: 70px; width: min(46vw, 620px); height: min(46vw, 620px); transform: translateY(-56%); color: #000; opacity: .24; margin: 0; }
+  .auth-brand .mark { position: absolute; top: 50%; right: 70px; width: min(46vw, 620px); height: min(46vw, 620px); transform: translateY(-56%); color: #000; --crest: #000; opacity: .24; margin: 0; }
   .auth-brand h1 { font-size: 118px; line-height: .9; }
   .auth-brand p { color: inherit; font-size: 22px; }
   .auth-panel { align-self: center; justify-self: center; padding: 40px; }
@@ -422,8 +442,8 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; padding: 0; a
   height: 128%;
   background: #000;
   opacity: .2;
-  -webkit-mask: url('/icons/mark.png') center / contain no-repeat;
-  mask: url('/icons/mark.png') center / contain no-repeat;
+  -webkit-mask: url('/icons/mark-head.svg') center / contain no-repeat, url('/icons/mark-crest.svg') center / contain no-repeat;
+  mask: url('/icons/mark-head.svg') center / contain no-repeat, url('/icons/mark-crest.svg') center / contain no-repeat;
 }
 .hero > * { position: relative; z-index: 1; }
 .hero p { font-weight: 500; }
