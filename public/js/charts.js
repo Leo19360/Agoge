@@ -27,32 +27,32 @@ const Charts = (() => {
     return values;
   }
 
-  // entries : [{ date, weight }] triées par date
-  function weight(el, entries) {
-    // Plusieurs pesées le même jour : la dernière compte
-    const points = [...new Map(entries.map((e) => [e.date, e.weight])).entries()]
+  // entries : [{ date, value }] triées par date
+  function line(el, entries, { label, unit }) {
+    // Plusieurs valeurs le même jour : la dernière compte
+    const points = [...new Map(entries.map((e) => [e.date, e.value])).entries()]
       .map(([date, value]) => ({ date, value: Number(value), time: Date.parse(date) }));
     if (points.length < 2) return;
     mount(el, (width) => {
       const height = 220;
-      const pad = { top: 14, right: 46, bottom: 28, left: 34 };
+      const pad = { top: 14, right: 46, bottom: 28, left: 42 };
       const values = points.map((p) => p.value);
       const scale = ticks(Math.min(...values) - 0.3, Math.max(...values) + 0.3);
       const [low, high] = [scale[0], scale[scale.length - 1]];
       const [start, end] = [points[0].time, points[points.length - 1].time];
       const x = (t) => pad.left + ((t - start) / (end - start)) * (width - pad.left - pad.right);
       const y = (v) => pad.top + ((high - v) / (high - low)) * (height - pad.top - pad.bottom);
-      const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.time).toFixed(1)} ${y(p.value).toFixed(1)}`).join('');
+      const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.time).toFixed(1)} ${y(p.value).toFixed(1)}`).join('');
       const last = points[points.length - 1];
       return html`
         <svg class="chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img"
-          aria-label="Évolution du poids, de ${num(points[0].value, 1)} à ${num(last.value, 1)} kg">
+          aria-label="${label}, de ${num(points[0].value, 1)} à ${num(last.value, 1)} ${unit}">
           ${scale.map((v) => html`
             <line class="chart-grid" x1="${pad.left}" x2="${width - pad.right}" y1="${y(v)}" y2="${y(v)}"></line>
             <text class="chart-label" x="${pad.left - 8}" y="${y(v) + 4}" text-anchor="end">${num(v, 1)}</text>`)}
-          <path class="chart-line" d="${line}"></path>
+          <path class="chart-line" d="${path}"></path>
           ${points.map((p) => html`
-            <g class="chart-point"><title>${formatDate(p.date)} : ${num(p.value, 1)} kg</title>
+            <g class="chart-point"><title>${formatDate(p.date)} : ${num(p.value, 1)} ${unit}</title>
               <circle class="chart-hit" cx="${x(p.time)}" cy="${y(p.value)}" r="12"></circle>
               <circle class="chart-dot" cx="${x(p.time)}" cy="${y(p.value)}" r="${p === last ? 5 : 3}"></circle></g>`)}
           <text class="chart-value" x="${x(last.time) + 10}" y="${y(last.value) + 5}">${num(last.value, 1)}</text>
@@ -89,7 +89,7 @@ const Charts = (() => {
     });
   }
 
-  return { weight, calories };
+  return { line, calories };
 })();
 
 window.Charts = Charts;

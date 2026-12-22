@@ -1,6 +1,6 @@
 /* ============================================
    AGOGE - Démarrage, connexion et navigation
-   Adresses : #/accueil, #/seances, #/seances/12, #/alimentation, #/physique, #/profil
+   Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil
    ============================================ */
 const App = (() => {
   const { on, toast } = UI;
@@ -9,6 +9,7 @@ const App = (() => {
   const ROUTES = {
     accueil: () => HomePage.render(),
     seances: (id) => (id ? SessionsPage.open(id) : SessionsPage.render()),
+    progression: () => SessionsPage.renderProgress(),
     alimentation: () => NutritionPage.render(),
     physique: () => BodyPage.render(),
     profil: () => ProfilePage.render()
@@ -23,8 +24,9 @@ const App = (() => {
     if ($('app').hidden) return;
     UI.closeAllModals();
     const { name, param } = currentRoute();
+    const section = name === 'progression' ? 'seances' : name;
     document.querySelectorAll('.nav a').forEach((link) => {
-      if (link.hash === `#/${name}`) link.setAttribute('aria-current', 'page');
+      if (link.hash === `#/${section}`) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     ROUTES[name](param && Number(param));

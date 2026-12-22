@@ -208,6 +208,8 @@ h3 { font-size: 19px; letter-spacing: .02em; }
   margin-bottom: 18px;
 }
 .page-head .muted::first-letter { text-transform: uppercase; }
+.page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-title { display: flex; align-items: center; gap: 6px; margin-left: -10px; }
 
 .btn {
   display: inline-flex;
@@ -474,6 +476,13 @@ span.tick:not(.is-on) { border-color: var(--line); }
 .set { display: inline-flex; align-items: baseline; gap: 8px; min-height: 42px; padding: 8px 13px; background: var(--raised); border: 1px solid transparent; border-radius: var(--radius); font-family: var(--display); font-weight: 600; font-size: 18px; font-variant-numeric: tabular-nums; }
 .set small { color: var(--dim); font-size: 15px; }
 .set.is-done { border-color: var(--accent); color: var(--accent); }
+.last-time { margin-top: 8px; color: var(--dim); font-size: 15px; }
+.last-time .link { padding: 4px 0; }
+.advice { display: inline-flex; align-items: center; gap: 9px; min-height: 40px; margin-top: 8px; padding: 6px 13px; border: 1px solid var(--ok); border-radius: var(--radius); color: var(--ok); font-weight: 600; font-size: 15px; text-align: left; }
+.facts-big { display: flex; flex-wrap: wrap; gap: 14px 32px; margin-bottom: 20px; }
+.facts-big dt { color: var(--dim); font-size: 15px; }
+.facts-big dd:not(.hint) { font-family: var(--display); font-weight: 700; font-size: 30px; line-height: 1.1; }
+.sheet-body h3 { margin-top: 18px; }
 .exercise-actions { display: flex; gap: 8px; margin-top: 12px; }
 .exercise.is-done h3, .exercise.is-done .exercise-head .muted { opacity: .55; }
 .btn-finish { margin-top: 22px; min-height: 56px; font-size: 18px; }

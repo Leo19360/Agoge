@@ -122,7 +122,7 @@ const BodyPage = (() => {
   }
 
   on({
-    'chart:weight': (el, { weights }) => Charts.weight(el, weights),
+    'chart:weight': (el, { weights }) => Charts.line(el, weights.map((w) => ({ date: w.date, value: w.weight })), { label: 'Évolution du poids', unit: 'kg' }),
 
     'weight:add': async (data) => {
       const result = await API.body.addWeight({ weight: parse(data.weight), date: UI.today() });

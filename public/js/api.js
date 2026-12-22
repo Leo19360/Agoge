@@ -110,6 +110,7 @@ const API = (() => {
       list: () => get('/api/sessions'),
       get: (id) => get(`/api/sessions/${id}`),
       library: () => get('/api/sessions/library'),
+      progress: () => get('/api/sessions/progress'),
       create: (data) => send('/api/sessions', { method: 'POST', body: data }),
       update: (id, data) => send(`/api/sessions/${id}`, { method: 'PUT', body: data }),
       remove: (id) => send(`/api/sessions/${id}`, { method: 'DELETE' }),

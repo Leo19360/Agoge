@@ -152,6 +152,24 @@ test('API', async (t) => {
     assert.equal((await call('DELETE', `/nutrition/recipes/${provided.id}`)).status, 404);
   });
 
+  await t.test('progression : dernière séance et charge conseillée, sans les données des autres comptes', async () => {
+    const program = (await call('POST', '/sessions', {
+      name: 'Pecs', exercises: [{ name: 'Développé couché', muscle_group: 'Pectoraux', sets: [{ target_reps: '8', target_weight: 60 }, { target_reps: '8', target_weight: 60 }] }]
+    })).body;
+    assert.deepEqual((await call('GET', '/sessions/progress')).body, [], 'un programme non terminé ne compte pas');
+    for (const set of program.exercises[0].sets) await call('PUT', `/sessions/sets/${set.id}`, { reps: 8, weight: 60, done: true });
+    await call('POST', `/sessions/${program.id}/complete`, { date });
+    const [bench] = (await call('GET', '/sessions/progress')).body;
+    assert.equal(bench.key, program.exercises[0].key);
+    assert.deepEqual(bench.last, { date, sets: [{ weight: 60, reps: 8 }, { weight: 60, reps: 8 }] });
+    assert.deepEqual(bench.suggestion, { action: 'up', weight: 62.5 });
+
+    const mine = token;
+    token = (await call('POST', '/auth/register', { name: 'Autre', email: `autre-${Date.now()}@example.com`, password: 'Motdepasse1' })).body.token;
+    assert.deepEqual((await call('GET', '/sessions/progress')).body, []);
+    token = mine;
+  });
+
   await t.test('mensurations partielles acceptées', async () => {
     const { status, body } = await call('POST', '/body/measurements', { date, arms: 36.5 });
     assert.ok(status < 300, JSON.stringify(body));
