@@ -48,7 +48,8 @@ app.use(helmet({
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'",
-    "script-src 'self'",
+    // 'wasm-unsafe-eval' autorise seulement WebAssembly, pour lire les codes-barres
+    "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob: https://*.openfoodfacts.org https://*.openfoodfacts.net",

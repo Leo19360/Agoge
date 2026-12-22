@@ -193,12 +193,45 @@ const FoodPicker = (() => {
   }
 
   // ---------- CODE-BARRES ----------
+  const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+  let detectorReady = null;
+
+  // Le lecteur du navigateur s'il existe (Android, Mac), sinon celui d'Agoge (iPhone, Windows, Firefox)
+  async function createDetector() {
+    if ('BarcodeDetector' in window) {
+      const supported = await window.BarcodeDetector.getSupportedFormats().catch(() => []);
+      if (supported.includes('ean_13')) return new window.BarcodeDetector({ formats: FORMATS.filter((f) => supported.includes(f)) });
+    }
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/scanner/barcode-detector.js';
+      script.onload = resolve;
+      script.onerror = () => { script.remove(); reject(new Error('Lecteur de codes-barres indisponible')); };
+      document.head.append(script);
+    });
+    const { BarcodeDetector, prepareZXingModule } = window.BarcodeDetectionAPI;
+    prepareZXingModule({ overrides: { locateFile: (file, prefix) => (file.endsWith('.wasm') ? `/vendor/scanner/${file}` : prefix + file) } });
+    return new BarcodeDetector({ formats: FORMATS });
+  }
+
+  function getDetector() {
+    detectorReady = detectorReady || createDetector().catch((e) => { detectorReady = null; throw e; });
+    return detectorReady;
+  }
+
+  function cameraProblem(error) {
+    if (!window.isSecureContext) return "La caméra ne marche que si l'adresse du site commence par https.";
+    if (error && error.name === 'NotAllowedError') return 'Autorise la caméra dans les réglages du navigateur pour scanner.';
+    if (error && error.name === 'NotFoundError') return 'Aucune caméra trouvée sur cet appareil.';
+    return 'La caméra ne répond pas.';
+  }
+
   async function scan() {
-    const canScan = 'BarcodeDetector' in window && navigator.mediaDevices;
     let stream = null;
     let active = true;
     const sheet = UI.modal('Code-barres', html`
-      ${canScan ? html`<div class="scanner"><video playsinline muted></video><span></span></div>` : ''}
+      <div class="scanner" hidden><video playsinline muted></video><span></span></div>
+      <p class="note" hidden></p>
       <form class="stack" data-submit="food:barcode">
         <label class="field">Chiffres sous le code-barres
           <input type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,20}" required placeholder="3017620422003">
@@ -210,19 +243,29 @@ const FoodPicker = (() => {
         if (stream) stream.getTracks().forEach((track) => track.stop());
       }
     });
-    if (!canScan) return;
-
-    const video = sheet.querySelector('video');
+    const box = sheet.querySelector('.scanner');
+    const video = box.querySelector('video');
+    let detector;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      if (!navigator.mediaDevices) throw new Error('Caméra indisponible');
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
       if (!active) return stream.getTracks().forEach((track) => track.stop());
+      box.hidden = false;
       video.srcObject = stream;
       await video.play();
+      detector = await getDetector();
     } catch (e) {
-      sheet.querySelector('.scanner').remove();
+      if (!active) return;
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      console.warn('Scan impossible :', e.message);
+      box.hidden = true;
+      const note = sheet.querySelector('.note');
+      UI.setHtml(note, html`${icon('camera')} <span>${cameraProblem(e)} Tu peux taper le numéro.</span>`);
+      note.hidden = false;
       return;
     }
-    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
     while (active) {
       const codes = await detector.detect(video).catch(() => []);
       if (active && codes.length) {

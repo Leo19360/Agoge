@@ -8,6 +8,7 @@
     "dev": "node server/index.js",
     "test": "node --test",
     "icons": "node scripts/generate-icons.js",
+    "scanner": "node scripts/copy-scanner.js",
     "reset-password": "node scripts/reset-password.js"
   },
   "keywords": [
@@ -35,6 +36,7 @@
     "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "barcode-detector": "^3.2.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-icons": "^5.7.0"
