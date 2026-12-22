@@ -1,4 +1,5 @@
 /* eslint-disable */
+/* Généré par scripts/generate-icons.js */
 (function () {
   window.AgogeIcons = Object.freeze({
   "apple": "<svg stroke=\"currentColor\" fill=\"currentColor\" stroke-width=\"0\" viewBox=\"0 0 448 512\" class=\"agoge-icon\" aria-hidden=\"true\" focusable=\"false\" height=\"1em\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M224 112c-8.8 0-16-7.2-16-16l0-16c0-44.2 35.8-80 80-80l16 0c8.8 0 16 7.2 16 16l0 16c0 44.2-35.8 80-80 80l-16 0zM0 288c0-76.3 35.7-160 112-160c27.3 0 59.7 10.3 82.7 19.3c18.8 7.3 39.9 7.3 58.7 0c22.9-8.9 55.4-19.3 82.7-19.3c76.3 0 112 83.7 112 160c0 128-80 224-160 224c-16.5 0-38.1-6.6-51.5-11.3c-8.1-2.8-16.9-2.8-25 0c-13.4 4.7-35 11.3-51.5 11.3C80 512 0 416 0 288z\"></path></svg>",
@@ -47,42 +48,9 @@
   "gym": "<svg stroke=\"currentColor\" fill=\"none\" stroke-width=\"0\" viewBox=\"0 0 24 24\" class=\"agoge-icon\" aria-hidden=\"true\" focusable=\"false\" height=\"1em\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M20.2739 9.86883L16.8325 4.95392L18.4708 3.80676L21.9122 8.72167L20.2739 9.86883Z\" fill=\"currentColor\"></path><path d=\"M18.3901 12.4086L16.6694 9.95121L8.47783 15.687L10.1985 18.1444L8.56023 19.2916L3.97162 12.7383L5.60992 11.5912L7.33068 14.0487L15.5222 8.31291L13.8015 5.8554L15.4398 4.70825L20.0284 11.2615L18.3901 12.4086Z\" fill=\"currentColor\"></path><path d=\"M20.7651 7.08331L22.4034 5.93616L21.2562 4.29785L19.6179 5.445L20.7651 7.08331Z\" fill=\"currentColor\"></path><path d=\"M7.16753 19.046L3.72607 14.131L2.08777 15.2782L5.52923 20.1931L7.16753 19.046Z\" fill=\"currentColor\"></path><path d=\"M4.38208 18.5549L2.74377 19.702L1.59662 18.0637L3.23492 16.9166L4.38208 18.5549Z\" fill=\"currentColor\"></path></svg>"
 });
 
-  window.agogeIcon = function (name) {
-    return window.AgogeIcons[name] || '';
-  };
-
-  window.agogeEscapeHtml = function (value) {
-    return String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  };
-
-  window.agogeToastMarkup = function (message) {
-    const text = String(message || '');
-    const svgMatch = text.match(/^(\s*<svg[\s\S]*<\/svg>)([\s\S]*)$/);
-    if (!svgMatch) {
-      return window.agogeEscapeHtml(text);
-    }
-
-    const iconHtml = svgMatch[1].trim();
-    const label = window.agogeEscapeHtml(svgMatch[2].trim());
-    return `<span class="toast-inline">${iconHtml}${label ? `<span>${label}</span>` : ''}</span>`;
-  };
-
-  window.agogeHydrateIcons = function (root) {
-    const scope = root || document;
-    scope.querySelectorAll('[data-icon]').forEach((node) => {
-      const iconName = node.getAttribute('data-icon');
-      node.innerHTML = window.agogeIcon(iconName);
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-icon]').forEach((node) => {
+      node.innerHTML = window.AgogeIcons[node.dataset.icon] || '';
     });
-  };
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => window.agogeHydrateIcons());
-  } else {
-    window.agogeHydrateIcons();
-  }
+  });
 })();

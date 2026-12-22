@@ -1,192 +1,95 @@
 /* ============================================
-   AGOGE - Graphiques légers (Canvas)
-   Poids : évolution dans le temps
-   Macros : barres quotidiennes sur 7 jours
+   AGOGE - Graphiques SVG
+   Redessinés à la largeur réelle : le texte garde sa taille sur tous les écrans.
    ============================================ */
 const Charts = (() => {
-  function roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  const { html, num, formatDate } = UI;
+
+  function mount(el, draw) {
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      if (!el.isConnected) return observer.disconnect();
+      const next = Math.floor(el.clientWidth);
+      if (!next || next === width) return;
+      width = next;
+      UI.setHtml(el, draw(width));
+    });
+    observer.observe(el);
   }
 
-  /**
-   * Graphique de poids
-   * @param {HTMLCanvasElement} canvas
-   * @param {Array} entries - [{date, weight}]
-   */
-  function weightChart(canvas, entries) {
-    if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.parentElement.getBoundingClientRect();
-    const W = rect.width || 320;
-    const H = 220;
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    canvas.style.width = `${W}px`;
-    canvas.style.height = `${H}px`;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, W, H);
+  // Graduations rondes (1, 2, 5, 10...) qui encadrent les valeurs
+  function ticks(min, max, count = 4) {
+    const span = max - min || 1;
+    const power = 10 ** Math.floor(Math.log10(span / count));
+    const step = [1, 2, 5, 10].map((m) => m * power).find((s) => span / s <= count) || 10 * power;
+    const values = [];
+    for (let v = Math.floor(min / step) * step; v < max + step * 0.999; v += step) values.push(Number(v.toFixed(6)));
+    return values;
+  }
 
-    if (!entries || entries.length < 1) {
-      ctx.fillStyle = '#6a6a6a';
-      ctx.font = '14px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Ajoute ton poids pour voir la courbe 📈', W / 2, H / 2);
-      return;
-    }
-
-    const pad = { l: 40, r: 12, t: 16, b: 28 };
-    const chartW = W - pad.l - pad.r;
-    const chartH = H - pad.t - pad.b;
-
-    const weights = entries.map((e) => e.weight);
-    const min = Math.floor(Math.min(...weights) - 1);
-    const max = Math.ceil(Math.max(...weights) + 1);
-    const range = max - min || 1;
-
-    const x = (i) => pad.l + (entries.length === 1 ? chartW / 2 : (i / (entries.length - 1)) * chartW);
-    const y = (w) => pad.t + ((max - w) / range) * chartH;
-
-    // Grid lines
-    ctx.strokeStyle = '#2a2a2a';
-    ctx.fillStyle = '#6a6a6a';
-    ctx.font = '10px sans-serif';
-    ctx.textAlign = 'right';
-    for (let i = 0; i <= 4; i++) {
-      const val = min + (range * i) / 4;
-      const yy = y(val);
-      ctx.beginPath();
-      ctx.moveTo(pad.l, yy);
-      ctx.lineTo(W - pad.r, yy);
-      ctx.stroke();
-      ctx.fillText(val.toFixed(1), pad.l - 6, yy + 3);
-    }
-
-    // Line
-    ctx.strokeStyle = '#ff6b35';
-    ctx.lineWidth = 2.5;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    entries.forEach((e, i) => {
-      const xx = x(i), yy = y(e.weight);
-      if (i === 0) ctx.moveTo(xx, yy);
-      else ctx.lineTo(xx, yy);
-    });
-    ctx.stroke();
-
-    // Area gradient
-    const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + chartH);
-    grad.addColorStop(0, 'rgba(255, 107, 53, 0.25)');
-    grad.addColorStop(1, 'rgba(255, 107, 53, 0)');
-    ctx.beginPath();
-    entries.forEach((e, i) => {
-      const xx = x(i), yy = y(e.weight);
-      if (i === 0) ctx.moveTo(xx, yy);
-      else ctx.lineTo(xx, yy);
-    });
-    ctx.lineTo(x(entries.length - 1), pad.t + chartH);
-    ctx.lineTo(x(0), pad.t + chartH);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Points
-    entries.forEach((e, i) => {
-      const xx = x(i), yy = y(e.weight);
-      ctx.beginPath();
-      ctx.arc(xx, yy, 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#ff6b35';
-      ctx.fill();
-      // Last point highlight
-      if (i === entries.length - 1) {
-        ctx.beginPath();
-        ctx.arc(xx, yy, 6, 0, Math.PI * 2);
-        ctx.strokeStyle = '#ff6b35';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-    });
-
-    // X labels (dates)
-    ctx.fillStyle = '#6a6a6a';
-    ctx.font = '10px sans-serif';
-    ctx.textAlign = 'center';
-    const step = Math.ceil(entries.length / 4);
-    entries.forEach((e, i) => {
-      if (i % step === 0 || i === entries.length - 1) {
-        const d = new Date(e.date + 'T00:00:00');
-        const label = `${d.getDate()}/${d.getMonth() + 1}`;
-        ctx.fillText(label, x(i), H - 8);
-      }
+  // entries : [{ date, weight }] triées par date
+  function weight(el, entries) {
+    // Plusieurs pesées le même jour : la dernière compte
+    const points = [...new Map(entries.map((e) => [e.date, e.weight])).entries()]
+      .map(([date, value]) => ({ date, value: Number(value), time: Date.parse(date) }));
+    if (points.length < 2) return;
+    mount(el, (width) => {
+      const height = 220;
+      const pad = { top: 14, right: 46, bottom: 28, left: 34 };
+      const values = points.map((p) => p.value);
+      const scale = ticks(Math.min(...values) - 0.3, Math.max(...values) + 0.3);
+      const [low, high] = [scale[0], scale[scale.length - 1]];
+      const [start, end] = [points[0].time, points[points.length - 1].time];
+      const x = (t) => pad.left + ((t - start) / (end - start)) * (width - pad.left - pad.right);
+      const y = (v) => pad.top + ((high - v) / (high - low)) * (height - pad.top - pad.bottom);
+      const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.time).toFixed(1)} ${y(p.value).toFixed(1)}`).join('');
+      const last = points[points.length - 1];
+      return html`
+        <svg class="chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img"
+          aria-label="Évolution du poids, de ${num(points[0].value, 1)} à ${num(last.value, 1)} kg">
+          ${scale.map((v) => html`
+            <line class="chart-grid" x1="${pad.left}" x2="${width - pad.right}" y1="${y(v)}" y2="${y(v)}"></line>
+            <text class="chart-label" x="${pad.left - 8}" y="${y(v) + 4}" text-anchor="end">${num(v, 1)}</text>`)}
+          <path class="chart-line" d="${line}"></path>
+          ${points.map((p) => html`
+            <g class="chart-point"><title>${formatDate(p.date)} : ${num(p.value, 1)} kg</title>
+              <circle class="chart-hit" cx="${x(p.time)}" cy="${y(p.value)}" r="12"></circle>
+              <circle class="chart-dot" cx="${x(p.time)}" cy="${y(p.value)}" r="${p === last ? 5 : 3}"></circle></g>`)}
+          <text class="chart-value" x="${x(last.time) + 10}" y="${y(last.value) + 5}">${num(last.value, 1)}</text>
+          <text class="chart-label" x="${pad.left}" y="${height - 6}">${formatDate(points[0].date)}</text>
+          <text class="chart-label" x="${width - pad.right}" y="${height - 6}" text-anchor="end">${formatDate(last.date)}</text>
+        </svg>`;
     });
   }
 
-  /**
-   * Graphique macros hebdo (barres)
-   * @param {HTMLCanvasElement} canvas
-   * @param {Array} days - [{date, calories}]
-   */
-  function macrosChart(canvas, days) {
-    if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.parentElement.getBoundingClientRect();
-    const W = rect.width || 320;
-    const H = 150;
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    canvas.style.width = `${W}px`;
-    canvas.style.height = `${H}px`;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, W, H);
-
-    if (!days || !days.length) {
-      ctx.fillStyle = '#6a6a6a';
-      ctx.font = '13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Pas encore de données', W / 2, H / 2);
-      return;
-    }
-
-    const pad = { l: 8, r: 8, t: 10, b: 20 };
-    const chartW = W - pad.l - pad.r;
-    const chartH = H - pad.t - pad.b;
-    const max = Math.max(...days.map((d) => d.calories), 1);
-    const barW = Math.min(28, (chartW / days.length) * 0.6);
-    const gap = chartW / days.length;
-
-    days.forEach((d, i) => {
-      const cx = pad.l + gap * i + gap / 2;
-      const bh = (d.calories / max) * chartH;
-      const bx = cx - barW / 2;
-      const by = pad.t + chartH - bh;
-
-      ctx.fillStyle = '#2e2e2e';
-      roundRect(ctx, bx, pad.t, barW, chartH, 4);
-      ctx.fill();
-
-      ctx.fillStyle = d.calories > 0 ? '#ff6b35' : '#3a3a3a';
-      if (bh > 0) {
-        roundRect(ctx, bx, by, barW, bh, 4);
-        ctx.fill();
-      }
-
-      ctx.fillStyle = '#6a6a6a';
-      ctx.font = '9px sans-serif';
-      ctx.textAlign = 'center';
-      const dd = new Date(d.date + 'T00:00:00');
-      ctx.fillText(`${dd.getDate()}/${dd.getMonth() + 1}`, cx, H - 6);
+  // days : [{ date, calories }] ; goal : objectif de calories ou 0
+  function calories(el, days, goal) {
+    mount(el, (width) => {
+      const height = 170;
+      const pad = { top: 22, bottom: 24 };
+      const max = Math.max(goal || 0, ...days.map((d) => d.calories), 1);
+      const slot = width / days.length;
+      const bar = Math.min(44, slot - 8);
+      const y = (v) => pad.top + (1 - v / max) * (height - pad.top - pad.bottom);
+      return html`
+        <svg class="chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Calories des 7 derniers jours">
+          ${days.map((d, i) => {
+            const left = slot * i + (slot - bar) / 2;
+            const isToday = i === days.length - 1;
+            return html`
+              <g><title>${formatDate(d.date)} : ${num(d.calories)} kcal</title>
+                <rect class="chart-bar ${isToday ? 'is-current' : ''}" x="${left}" width="${bar}" y="${y(d.calories)}" height="${Math.max(d.calories ? 2 : 0, y(0) - y(d.calories))}"></rect>
+                ${d.calories ? html`<text class="chart-bar-value" x="${left + bar / 2}" y="${y(d.calories) - 6}" text-anchor="middle">${num(d.calories)}</text>` : ''}
+                <text class="chart-label" x="${left + bar / 2}" y="${height - 6}" text-anchor="middle">${formatDate(d.date, { weekday: 'short' })}</text>
+              </g>`;
+          })}
+          <line class="chart-base" x1="0" x2="${width}" y1="${y(0)}" y2="${y(0)}"></line>
+          ${goal > 0 ? html`<line class="chart-goal" x1="0" x2="${width}" y1="${y(goal)}" y2="${y(goal)}"></line>` : ''}
+        </svg>`;
     });
   }
 
-  return { weightChart, macrosChart };
+  return { weight, calories };
 })();
 
 window.Charts = Charts;
-

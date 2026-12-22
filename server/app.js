@@ -37,27 +37,27 @@ ensureUploadsDir();
 
 // Security headers (Helmet) - configuration pour Debian + Cloudflare Tunnel
 app.use(helmet({
-  contentSecurityPolicy: false  // On gère le CSP manuellement
+  contentSecurityPolicy: false,  // Définie juste en dessous
+  // Sinon le navigateur bloque les photos d'Open Food Facts
+  crossOriginEmbedderPolicy: false
 }));
 
-// Content Security Policy personnalisée - Permissive pour fonctionner avec Cloudflare
+// Tout le code et les polices sont servis par Agoge ; seules les photos
+// de produits viennent d'Open Food Facts.
 app.use((req, res, next) => {
-  const cspHeader = "default-src 'self' https:; " +
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-    "font-src 'self' data: https://fonts.gstatic.com; " +
-    "img-src 'self' data: blob: https: https://static.openfoodfacts.org https://world.openfoodfacts.org; " +
-    "connect-src 'self' https: http: ws: wss: https://world.openfoodfacts.org https://static.openfoodfacts.org; " +
-    "frame-ancestors 'none'; " +
-    "base-uri 'self'; " +
-    "form-action 'self'; " +
-    "media-src 'self' https: data: blob:";
-  
-  res.setHeader('Content-Security-Policy', cspHeader);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "img-src 'self' data: blob: https://*.openfoodfacts.org https://*.openfoodfacts.net",
+    "connect-src 'self'",
+    "media-src 'self' blob:",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'"
+  ].join('; '));
   next();
 });
 
@@ -81,111 +81,16 @@ app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // Fichiers statiques
-app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  setHeaders(res, filePath) {
+    // Le service worker et le HTML doivent toujours être revérifiés, sinon une mise à jour reste invisible
+    if (/(sw\.js|index\.html)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
 app.use('/uploads', express.static(uploadsDir, { fallthrough: true }));
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
-
-// Image proxy pour OpenFoodFacts (contourne les problèmes CORS)
-app.get('/api/proxy-image', async (req, res) => {
-  const imageUrl = req.query.url;
-  if (!imageUrl) {
-    return res.status(400).send('URL manquante');
-  }
-  
-  // Vérifier que c'est bien une URL OpenFoodFacts
-  if (!imageUrl.includes('openfoodfacts.org') && !imageUrl.includes('openfoodfacts.net')) {
-    return res.status(403).send('Domaine non autorisé');
-  }
-  
-  try {
-    const https = require('https');
-    const http = require('http');
-    const protocol = imageUrl.startsWith('https') ? https : http;
-    
-    protocol.get(imageUrl, (imgRes) => {
-      // Si la réponse distante est une erreur, retourner l'erreur
-      if (imgRes.statusCode !== 200) {
-        return res.status(imgRes.statusCode).send('Image non trouvée');
-      }
-      
-      res.setHeader('Content-Type', imgRes.headers['content-type'] || 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=2592000'); // 30 jours
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      imgRes.pipe(res);
-    }).on('error', (err) => {
-      res.status(500).send('Erreur téléchargement image');
-    }).setTimeout(5000, function() {
-      this.abort();
-      res.status(504).send('Timeout');
-    });
-  } catch (err) {
-    res.status(500).send('Erreur serveur');
-  }
-});
-
-// OpenFoodFacts API proxy (contourne CORS)
-app.get('/api/proxy-offs', async (req, res) => {
-  try {
-    const queryString = new URLSearchParams(req.query).toString();
-
-    const url =
-      `https://world.openfoodfacts.org/cgi/search.pl?${queryString}`;
-
-    console.log('Recherche OpenFoodFacts :', url);
-
-    const offsRes = await fetch(url, {
-      headers: {
-        'User-Agent': 'Agoge/1.0 (https://gym-agoge.fr; contact@gym-agoge.fr)',
-        'Accept': 'application/json'
-      }
-    });
-
-    console.log('Statut OpenFoodFacts :', offsRes.status);
-
-    if (!offsRes.ok) {
-      throw new Error(`OpenFoodFacts HTTP ${offsRes.status}`);
-    }
-
-    const data = await offsRes.json();
-
-    res.json(data);
-
-  } catch (err) {
-    console.error('ERREUR PROXY OFFS :', err);
-
-    res.status(500).json({
-      error: 'Erreur serveur OpenFoodFacts',
-      details: err.message
-    });
-  }
-});
-
-// OpenFoodFacts barcode API proxy
-app.get('/api/proxy-offs-barcode/:barcode', async (req, res) => {
-  try {
-    const https = require('https');
-    const barcode = req.params.barcode;
-    const url = `https://world.openfoodfacts.org/api/v3/product/${encodeURIComponent(barcode)}.json`;
-    
-    https.get(url, (offsRes) => {
-      let data = '';
-      offsRes.on('data', chunk => data += chunk);
-      offsRes.on('end', () => {
-        try {
-          res.json(JSON.parse(data));
-        } catch (e) {
-          res.status(500).json({ error: 'Erreur parsing OFFS' });
-        }
-      });
-    }).on('error', (err) => {
-      res.status(500).json({ error: 'Erreur requête OFFS' });
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Erreur serveur' });
-  }
-});
 
 // Routes API
 app.use('/api/auth', authRoutes);

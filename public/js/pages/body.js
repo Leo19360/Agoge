@@ -1,390 +1,189 @@
 /* ============================================
-   AGOGE - Page Physique (suivi du poids, mesures, photos)
+   AGOGE - Physique : poids, mensurations, photos
    ============================================ */
 const BodyPage = (() => {
-  let weightEntries = [];
-  let photos = [];
-  let measurements = [];
+  const { html, icon, num, parse, on, toast } = UI;
 
-  async function render() {
-    const container = document.getElementById('view-container');
-    container.innerHTML = '<div class="loading">Chargement...</div>';
+  const MEASURES = [
+    ['shoulders', 'Épaules'], ['chest', 'Poitrine'], ['arms', 'Bras'],
+    ['waist', 'Taille'], ['hips', 'Hanches'], ['thighs', 'Cuisses']
+  ];
 
-    try {
-      [weightEntries, photos, measurements] = await Promise.all([
-        API.body.weight(),
-        API.body.photos(),
-        API.body.measurements()
-      ]);
+  let state = null;
 
-      const latestWeight = weightEntries.length > 0 ? weightEntries[weightEntries.length - 1].weight : null;
+  async function load() {
+    const [weights, measurements, photos] = await Promise.all([
+      API.body.weight(),
+      API.body.measurements(),
+      API.body.photos().catch(() => [])
+    ]);
+    state = { weights, measurements, photos: photos.filter((p) => p.url) };
+    return state;
+  }
 
-      // Photos HTML
-      const sortedPhotos = [...photos].sort((a, b) => new Date(b.date) - new Date(a.date));
-      const photosHtml = sortedPhotos.length ? sortedPhotos.map((p) => `
-        <div class="photo-item">
-          <img src="${p.url}" alt="Photo ${p.date}" loading="lazy">
-          <div class="photo-date">${fmtDate(p.date)}</div>
-          <button class="photo-delete" onclick="BodyPage.removePhoto(${p.id})">${agogeIcon('close')}</button>
+  const render = () => UI.view('physique', load, draw);
+  const signed = (value) => `${value > 0 ? '+' : '−'}${num(Math.abs(value), 1)}`;
+
+  function weightPanel(weights) {
+    const last = weights[weights.length - 1];
+    const recent = weights.slice(-6).reverse();
+    return html`
+      <section class="panel">
+        <div class="panel-head"><h2>Poids</h2>${last ? html`<span class="muted">${UI.relativeDay(last.date)}</span>` : ''}</div>
+        <div class="weight-now">
+          ${last ? html`<p class="big-value"><strong>${num(last.weight, 1)}</strong> kg</p>` : ''}
+          <form class="inline-form" data-submit="weight:add">
+            <input type="number" name="weight" min="20" max="400" step="any" inputmode="decimal" required placeholder="${last ? num(last.weight, 1) : '75'}" aria-label="Poids du jour en kg">
+            <button type="submit" class="btn btn-primary">Ajouter</button>
+          </form>
         </div>
-      `).join('') : '';
+        ${new Set(weights.map((w) => w.date)).size > 1
+          ? html`<div class="chart-box" data-mount="chart:weight"></div>`
+          : html`<p class="muted">La courbe apparaît dès la deuxième journée de pesée.</p>`}
+        ${recent.length ? html`
+          <ul class="plain-rows">
+            ${recent.map((w, i) => {
+              const previous = weights[weights.length - 2 - i];
+              const diff = previous ? w.weight - previous.weight : 0;
+              return html`<li>
+                <span>${UI.formatDate(w.date, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                <span class="muted">${Math.abs(diff) >= 0.05 ? signed(diff) : ''}</span>
+                <b>${num(w.weight, 1)} kg</b>
+                <button type="button" class="icon-btn" data-act="weight:remove" data-id="${w.id}" aria-label="Supprimer la pesée du ${UI.formatDate(w.date)}">${icon('close')}</button></li>`;
+            })}
+          </ul>` : ''}
+      </section>`;
+  }
 
-      container.innerHTML = `
-        <div class="page-title">${agogeIcon('chart')} Suivi Physique</div>
-        <div class="page-subtitle">Poids, mesures et photos de progression</div>
+  function measuresPanel(measurements) {
+    const latest = MEASURES.map(([key, label]) => {
+      const values = measurements.filter((m) => m[key] > 0);
+      const last = values[values.length - 1];
+      return last && { label, value: last[key], date: last.date, diff: values.length > 1 ? last[key] - values[0][key] : 0, first: values[0].date };
+    }).filter(Boolean);
+    return html`
+      <section class="panel">
+        <div class="panel-head"><h2>Mensurations</h2><button type="button" class="btn btn-small" data-act="measure:new">${icon('plus')} Ajouter</button></div>
+        ${latest.length ? html`
+          <dl class="measures">
+            ${latest.map((m) => html`<div><dt>${m.label}</dt><dd><b>${num(m.value, 1)}</b> cm</dd>
+              <dd class="muted">${Math.abs(m.diff) >= 0.05 ? `${signed(m.diff)} depuis le ${UI.formatDate(m.first)}` : UI.formatDate(m.date)}</dd></div>`)}
+          </dl>
+          <details><summary>Tous les relevés</summary>
+            <ul class="plain-rows">
+              ${measurements.slice().reverse().map((m) => html`<li>
+                <span>${UI.formatDate(m.date)}</span>
+                <span class="muted">${MEASURES.filter(([key]) => m[key] > 0).map(([key, label]) => `${label} ${num(m[key], 1)}`).join(', ')}</span>
+                <button type="button" class="icon-btn" data-act="measure:remove" data-id="${m.id}" aria-label="Supprimer le relevé du ${UI.formatDate(m.date)}">${icon('close')}</button></li>`)}
+            </ul>
+          </details>` : html`<p class="muted">Note tes mensurations toutes les 2 à 4 semaines pour voir ce que la balance ne montre pas.</p>`}
+      </section>`;
+  }
 
-        <div class="card">
-          <div class="card-title">${agogeIcon('weightScale')} Poids</div>
-          <div class="weight-form">
-            <input type="number" id="weight-input" step="0.1" min="20" max="300" placeholder="${latestWeight ? latestWeight.toFixed(1) : '75.0'} kg" value="${latestWeight || ''}">
-            <button class="btn btn-primary" onclick="BodyPage.addWeight()">+</button>
+  function photosPanel(photos) {
+    return html`
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Photos</h2>
+          <div class="chips">
+            ${photos.length > 1 ? html`<button type="button" class="btn btn-small" data-act="photo:compare">Comparer</button>` : ''}
+            <button type="button" class="btn btn-small" data-act="photo:new">${icon('camera')} Ajouter</button>
           </div>
-          <div style="margin-top:8px">
-            <button class="btn btn-outline" onclick="BodyPage.openCalculator()">${agogeIcon('fire')} Calculateur calorique</button>
-          </div>
         </div>
-
-        <div class="chart-container">
-          <canvas id="weight-chart"></canvas>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${agogeIcon('chart')} Derniers relevés</div>
-          ${weightEntries.length > 0 ? `
-            <div style="font-size:13px">
-              ${weightEntries.slice(-7).reverse().map((w) => `
-                <div class="progress-list-item">
-                  <span>${fmtDateTime(w.created_at)}</span>
-                  <span>${Number(w.weight).toFixed(1)} kg</span>
-                  <button class="icon-btn" style="width:28px;height:28px;font-size:14px" onclick="BodyPage.removeWeight(${w.id})">${agogeIcon('close')}</button>
-                </div>
-              `).join('')}
-            </div>
-          ` : '<p class="card-subtitle">Aucun relevé pour le moment. Ajoute ton premier poids !</p>'}
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title">${agogeIcon('image')} Photos de progression</div>
-            <button class="btn btn-sm btn-outline" onclick="BodyPage.uploadPhoto()">${agogeIcon('plus')} Ajouter</button>
-          </div>
-          <div class="photo-upload" onclick="document.getElementById('photo-input').click()">
-            <span>${agogeIcon('camera')} Ajoute une photo pour suivre ton évolution chaque semaine ou mois</span>
-            <input type="file" id="photo-input" accept="image/*" onchange="BodyPage.handlePhotoUpload(event)" style="display:none">
-          </div>
-          ${sortedPhotos.length > 0 ? `
-            <div class="photo-grid">
-              ${photosHtml}
-            </div>
-            ${sortedPhotos.length >= 2 ? `
-              <button class="btn btn-outline btn-block" onclick="BodyPage.comparePhotos()">${agogeIcon('arrowsRotate')} Comparer deux photos</button>
-            ` : ''}
-            <div class="card-subtitle" style="margin-top:8px">Tu peux enregistrer des photos à intervalles réguliers pour voir ton évolution sur les jours, semaines et mois.</div>
-          ` : '<p class="card-subtitle">Aucune photo pour le moment. Ajoute la première photo de référence.</p>'}
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title">📏 Mesures corporelles</div>
-            <button class="btn btn-sm btn-outline" onclick="BodyPage.measurementModal()">${agogeIcon('plus')} Ajouter</button>
-          </div>
-          ${measurements.length > 0 ? `
-            <div style="font-size:13px">
-              ${measurements.slice(-5).reverse().map((m) => `
-                <div class="progress-list-item">
-                  <span>${fmtDate(m.date)}</span>
-                  <span>${m.waist ? 'Taille: ' + m.waist + 'cm' : ''} ${m.arms ? 'Bras: ' + m.arms + 'cm' : ''} ${m.thighs ? 'Cuisses: ' + m.thighs + 'cm' : ''}</span>
-                  <button class="icon-btn" style="width:28px;height:28px;font-size:14px" onclick="BodyPage.removeMeasurement(${m.id})">✕</button>
-                </div>
-              `).join('')}
-            </div>
-          ` : '<p class="card-subtitle">Aucune mesure pour le moment.</p>'}
-        </div>
-
-        <div style="height:24px"></div>
-      `;
-
-      // Render weight chart
-      setTimeout(() => Charts.weightChart(document.getElementById('weight-chart'), weightEntries), 100);
-    } catch (e) {
-      container.innerHTML = `
-        <div class="card">
-          <div class="card-title" style="color:var(--danger)">${agogeIcon('warning')} Erreur</div>
-          <p class="card-subtitle">${e.message}</p>
-        </div>
-      `;
-    }
+        ${photos.length ? html`
+          <ul class="photos">
+            ${photos.map((p) => html`<li>
+              <img src="${p.url}" alt="Photo du ${UI.formatDate(p.date)}" loading="lazy">
+              <span>${UI.formatDate(p.date, { day: 'numeric', month: 'short', year: '2-digit' })}</span>
+              <button type="button" class="icon-btn" data-act="photo:remove" data-id="${p.id}" aria-label="Supprimer la photo du ${UI.formatDate(p.date)}">${icon('trash')}</button></li>`)}
+          </ul>` : html`<p class="muted">Même lumière, même pose, une fois par mois : c'est la meilleure façon de voir tes progrès.</p>`}
+      </section>`;
   }
 
-  function fmtDate(d) {
-    const dt = new Date(d + 'T00:00:00');
-    return dt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-  }
-
-  // Format date + heure pour distinguer plusieurs relevés le même jour
-  function fmtDateTime(dt) {
-    if (!dt) return fmtDate(new Date().toISOString().slice(0, 10));
-    const d = new Date(dt);
-    if (isNaN(d.getTime())) return fmtDate(dt);
-    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) +
-      ' · ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  }
-
-  // ---------- POIDS ----------
-  async function addWeight() {
-    const input = document.getElementById('weight-input');
-    const weight = parseFloat(input.value);
-    if (!weight || weight <= 0) {
-      showToast('Entre un poids valide');
-      return;
-    }
-    try {
-      await API.body.addWeight({ weight, date: new Date().toISOString().slice(0, 10) });
-      showToast(`${agogeIcon('check')} Poids enregistré`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  async function removeWeight(id) {
-    if (!confirm('Supprimer ce relevé de poids ?')) return;
-    try {
-      await API.body.removeWeight(id);
-      showToast(`${agogeIcon('trash')} Relevé supprimé`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  // ---------- PHOTOS ----------
-  function uploadPhoto() {
-    document.getElementById('photo-input').click();
-  }
-
-  async function handlePhotoUpload(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      showToast(`${agogeIcon('warning')} Sélectionne une image valide`);
-      event.target.value = '';
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      showToast(`${agogeIcon('warning')} La photo doit faire moins de 10 Mo`);
-      event.target.value = '';
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('photo', file);
-    const date = prompt('Date de la photo (AAAA-MM-JJ)', new Date().toISOString().slice(0, 10));
-    if (!date) {
-      event.target.value = '';
-      return;
-    }
-    formData.append('date', date);
-    try {
-      await API.body.uploadPhoto(formData);
-      showToast(`${agogeIcon('image')} Photo ajoutée`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-    event.target.value = '';
-  }
-
-  async function removePhoto(id) {
-    if (!confirm('Supprimer cette photo ?')) return;
-    try {
-      await API.body.removePhoto(id);
-      showToast(`${agogeIcon('trash')} Photo supprimée`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  function comparePhotos() {
-    if (photos.length < 2) {
-      showToast('Ajoute au moins 2 photos');
-      return;
-    }
-    const sorted = [...photos].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const oldest = sorted[0];
-    const newest = sorted[sorted.length - 1];
-    showModal(`
-      <h3 style="color:#fff">${agogeIcon('arrowsRotate')} Comparaison côte à côte <button class="modal-close" onclick="closeModal()" style="color:#fff">✕</button></h3>
-      <div class="compare-photos">
-        <div>
-          <img src="${oldest.url}" alt="Avant" loading="lazy">
-          <div class="photo-label">${agogeIcon('calendar')} ${fmtDate(oldest.date)}</div>
-        </div>
-        <div>
-          <img src="${newest.url}" alt="Après" loading="lazy">
-          <div class="photo-label">${agogeIcon('calendar')} ${fmtDate(newest.date)}</div>
-        </div>
-      </div>
-      <div style="text-align:center;margin-top:12px;color:var(--text-dim);font-size:13px">
-        Vous pouvez aussi sélectionner deux photos spécifiques
-      </div>
-      <div style="display:flex;gap:8px;margin-top:10px">
-        <select id="compare-old" style="flex:1;padding:10px;background:var(--bg-input);border:1px solid #333;border-radius:8px;color:var(--text);font-size:13px">
-          <option value="">Sélectionner...</option>
-          ${photos.map((p, i) => `<option value="${i}" ${i === 0 ? 'selected' : ''}>${fmtDate(p.date)}</option>`).join('')}
-        </select>
-        <select id="compare-new" style="flex:1;padding:10px;background:var(--bg-input);border:1px solid #333;border-radius:8px;color:var(--text);font-size:13px">
-          <option value="">Sélectionner...</option>
-          ${photos.map((p, i) => `<option value="${i}" ${i === photos.length - 1 ? 'selected' : ''}>${fmtDate(p.date)}</option>`).join('')}
-        </select>
-      </div>
-      <button class="btn btn-primary btn-block" style="margin-top:12px" onclick="BodyPage.doCompare()">${agogeIcon('arrowsRotate')} Comparer</button>
-    `);
-  }
-
-  function doCompare() {
-    const oldIdx = parseInt(document.getElementById('compare-old').value);
-    const newIdx = parseInt(document.getElementById('compare-new').value);
-    if (isNaN(oldIdx) || isNaN(newIdx)) {
-      showToast('Sélectionne deux photos');
-      return;
-    }
-    const oldPhoto = photos[oldIdx];
-    const newPhoto = photos[newIdx];
-    const overlay = document.createElement('div');
-    overlay.className = 'compare-modal';
-    overlay.innerHTML = `
-      <button class="compare-close" onclick="this.parentElement.remove()">✕</button>
-      <div class="compare-photos">
-        <div>
-          <img src="${oldPhoto.url}" alt="Avant" loading="lazy">
-          <div class="photo-label">${agogeIcon('calendar')} ${fmtDate(oldPhoto.date)}</div>
-        </div>
-        <div>
-          <img src="${newPhoto.url}" alt="Après" loading="lazy">
-          <div class="photo-label">${agogeIcon('calendar')} ${fmtDate(newPhoto.date)}</div>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-  }
-
-  // ---------- MESURES ----------
-  function measurementModal() {
-    showModal(`
-      <h3>${agogeIcon('ruler')} Nouvelles mesures <button class="modal-close" onclick="closeModal()">✕</button></h3>
-      <div class="measure-form">
-        <label>Tour de taille (cm)
-          <input type="number" id="m-waist" step="0.5" min="0" placeholder="80">
-        </label>
-        <label>Tour de poitrine (cm)
-          <input type="number" id="m-chest" step="0.5" min="0" placeholder="100">
-        </label>
-        <label>Bras (cm)
-          <input type="number" id="m-arms" step="0.5" min="0" placeholder="35">
-        </label>
-        <label>Cuisses (cm)
-          <input type="number" id="m-thighs" step="0.5" min="0" placeholder="55">
-        </label>
-        <label>Hanches (cm)
-          <input type="number" id="m-hips" step="0.5" min="0" placeholder="95">
-        </label>
-        <label>Épaules (cm)
-          <input type="number" id="m-shoulders" step="0.5" min="0" placeholder="110">
-        </label>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="BodyPage.saveMeasurement()">${agogeIcon('save')} Enregistrer</button>
-    `);
-  }
-
-  async function saveMeasurement() {
-    const data = {
-      waist: parseFloat(document.getElementById('m-waist').value) || null,
-      chest: parseFloat(document.getElementById('m-chest').value) || null,
-      arms: parseFloat(document.getElementById('m-arms').value) || null,
-      thighs: parseFloat(document.getElementById('m-thighs').value) || null,
-      hips: parseFloat(document.getElementById('m-hips').value) || null,
-      shoulders: parseFloat(document.getElementById('m-shoulders').value) || null
-    };
-    const hasAny = Object.values(data).some((v) => v !== null);
-    if (!hasAny) {
-      showToast('Remplis au moins une mesure');
-      return;
-    }
-    try {
-      await API.body.addMeasurement(data);
-      closeModal();
-      showToast(`${agogeIcon('ruler')} Mesures enregistrées`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  async function removeMeasurement(id) {
-    if (!confirm('Supprimer cette mesure ?')) return;
-    try {
-      await API.body.removeMeasurement(id);
-      showToast(`${agogeIcon('trash')} Mesure supprimée`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  // ---------- MODAL HELPERS ----------
-  function showModal(html) {
-    const root = document.getElementById('modal-root');
-    root.innerHTML = `<div class="modal-overlay" onclick="if(event.target===this)closeModal()">
-      <div class="modal-sheet">${html}</div>
+  const draw = ({ weights, measurements, photos }) => html`
+    <header class="page-head"><h1>Physique</h1></header>
+    <div class="columns columns-even">
+      <div>${weightPanel(weights)}</div>
+      <div>${measuresPanel(measurements)}${photosPanel(photos)}</div>
     </div>`;
+
+  // ---------- COMPARAISON ----------
+  function compare() {
+    const photos = state.photos.slice().sort((a, b) => a.date.localeCompare(b.date));
+    const side = (name, selected) => html`
+      <figure>
+        <img src="${photos[selected].url}" alt="">
+        <select aria-label="Photo ${name}">${photos.map((p, i) => html`<option value="${i}" ${i === selected ? html`selected` : ''}>${UI.formatDate(p.date, { day: 'numeric', month: 'short', year: 'numeric' })}</option>`)}</select>
+      </figure>`;
+    const dialog = UI.modal('Comparer', html`<div class="compare">${side('avant', 0)}${side('après', photos.length - 1)}</div>`, { wide: true });
+    dialog.addEventListener('change', (event) => {
+      event.target.closest('figure').querySelector('img').src = photos[Number(event.target.value)].url;
+    });
   }
 
-  function closeModal() {
-    document.getElementById('modal-root').innerHTML = '';
-  }
+  on({
+    'chart:weight': (el, { weights }) => Charts.weight(el, weights),
 
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    t.innerHTML = window.agogeToastMarkup(msg);
-    t.classList.remove('hidden');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add('hidden'), 2500);
-  }
+    'weight:add': async (data) => {
+      const result = await API.body.addWeight({ weight: parse(data.weight), date: UI.today() });
+      toast(result.queued ? 'Enregistré, sera synchronisé au retour du réseau' : 'Poids enregistré');
+      return App.refresh();
+    },
+    'weight:remove': async ({ id }) => {
+      if (!(await UI.confirm('Supprimer cette pesée ?', 'La courbe sera mise à jour.', 'Supprimer'))) return;
+      await API.body.removeWeight(id);
+      return App.refresh();
+    },
 
-  // Ouvre le calculateur calorique depuis la page Physique (fallback si NutritionPage absent)
-  function openCalculator() {
-    if (window.NutritionPage && typeof NutritionPage.openCalculator === 'function') {
-      NutritionPage.openCalculator();
-      return;
-    }
-    if (window.CalorieCalculator) {
-      CalorieCalculator.showModal({ onUse: (kcal) => {
-        // si on veut enregistrer ailleurs, on pourrait propager la valeur
-        showToast(`${agogeIcon('check')} Calculateur: ${kcal} kcal`);
-      }});
-      return;
-    }
-    showToast('Calculateur indisponible');
-  }
+    'measure:new': () => {
+      const last = state.measurements[state.measurements.length - 1] || {};
+      UI.modal('Nouvelles mensurations', html`
+        <form class="stack" data-submit="measure:save">
+          <p class="muted">En centimètres. Laisse vide ce que tu ne mesures pas.</p>
+          <div class="field-grid">
+            ${MEASURES.map(([key, label]) => html`<label class="field">${label}<input type="number" name="${key}" min="1" max="400" step="any" inputmode="decimal" placeholder="${last[key]}"></label>`)}
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+        </form>`);
+    },
+    'measure:save': async (data) => {
+      const values = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value)]).filter(([, value]) => value));
+      if (!Object.keys(values).length) return toast('Remplis au moins une mesure', 'error');
+      await API.body.addMeasurement({ ...values, date: UI.today() });
+      UI.closeAllModals();
+      toast('Mensurations enregistrées');
+      return App.refresh();
+    },
+    'measure:remove': async ({ id }) => {
+      if (!(await UI.confirm('Supprimer ce relevé ?', 'Cette suppression est définitive.', 'Supprimer'))) return;
+      await API.body.removeMeasurement(id);
+      return App.refresh();
+    },
 
-  return {
-    render,
-    addWeight,
-    removeWeight,
-    uploadPhoto,
-    handlePhotoUpload,
-    removePhoto,
-    comparePhotos,
-    doCompare,
-    measurementModal,
-    saveMeasurement,
-    removeMeasurement
-    ,openCalculator
-  };
+    'photo:new': () => {
+      UI.modal('Ajouter une photo', html`
+        <form class="stack" data-submit="photo:save">
+          <label class="field">Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" required></label>
+          <label class="field">Date<input type="date" name="date" value="${UI.today()}" max="${UI.today()}" required></label>
+          <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+        </form>`);
+    },
+    'photo:save': async (data, form) => {
+      if (data.photo.size > 10 * 1024 * 1024) return toast('La photo doit faire moins de 10 Mo', 'error');
+      await API.body.uploadPhoto(new FormData(form));
+      UI.closeAllModals();
+      toast('Photo ajoutée');
+      return App.refresh();
+    },
+    'photo:remove': async ({ id }) => {
+      if (!(await UI.confirm('Supprimer cette photo ?', 'Cette suppression est définitive.', 'Supprimer'))) return;
+      await API.body.removePhoto(id);
+      return App.refresh();
+    },
+    'photo:compare': () => compare()
+  });
+
+  return { render };
 })();
 
 window.BodyPage = BodyPage;

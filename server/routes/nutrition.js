@@ -1,8 +1,8 @@
 const express = require('express');
-const https = require('https');
 const db = require('../db');
 const { authMiddleware } = require('./auth');
-const { mergeNutritionResults, loadReferenceFoods } = require('../foodSearch');
+const { mergeNutritionResults, loadReferenceFoods, buildSearchTerms, httpsImage, toGenericFoodRow, toLocalFood } = require('../foodSearch');
+const openFoodFacts = require('../openFoodFacts');
 const { calculateRecipeTotals, resolveRecipeIngredients } = require('../recipeEngine');
 
 const { body, query, param, validationResult } = require('express-validator');
@@ -29,6 +29,9 @@ async function totalsForDate(userId, date) {
   return t;
 }
 
+// D'où vient l'aliment du journal, pour pouvoir le retrouver et le rajouter
+const FOOD_SOURCES = ['generic', 'local', 'off', 'recipe', 'manual'];
+
 // Types de repas autorisés
 const MEAL_TYPES = ['petit_dejeuner', 'dejeuner', 'collation', 'diner'];
 function normalizeMealType(mt) {
@@ -40,7 +43,7 @@ function normalizeMealType(mt) {
 // Repas d'une date
 router.get('/entries', [ query('date').optional().isISO8601() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
     const date = db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10);
     const entries = await db.all('SELECT * FROM food_entries WHERE user_id = ? AND date = ? ORDER BY id DESC', req.userId, date);
@@ -52,83 +55,97 @@ router.get('/entries', [ query('date').optional().isISO8601() ], async (req, res
   }
 });
 
+async function insertEntry(userId, entry) {
+  const info = await db.run(
+    `INSERT INTO food_entries (user_id, date, food_name, quantity, unit, meal_type, source, source_ref, image_url, calories, proteins, carbs, fats)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    userId, entry.date, entry.food_name, entry.quantity, entry.unit, entry.meal_type,
+    entry.source, entry.source_ref, entry.image_url,
+    entry.calories, entry.proteins, entry.carbs, entry.fats
+  );
+  return db.get('SELECT * FROM food_entries WHERE id = ?', info.lastInsertRowid);
+}
+
+async function journalResponse(userId, entry) {
+  return {
+    entry,
+    totals: await totalsForDate(userId, entry.date),
+    goal: await db.get('SELECT * FROM goals WHERE user_id = ?', userId) || null
+  };
+}
+
+const macroValidators = ['calories', 'proteins', 'carbs', 'fats'].map((key) => body(key).optional().isFloat({ min: 0, max: 100000 }));
+
 // Ajouter un aliment
 router.post('/entries', [
   body('food_name').isString().trim().notEmpty().isLength({ max: 255 }),
-  body('quantity').optional().isFloat({ min: 0, max: 10000 }),
-  body('unit').optional().isString().isLength({ max: 10 }),
-  body('meal_type').optional().isString(),
-  body('calories').optional().isNumeric(),
-  body('proteins').optional().isNumeric(),
-  body('carbs').optional().isNumeric(),
-  body('fats').optional().isNumeric(),
-  body('date').optional().isISO8601()
+  body('quantity').optional().isFloat({ gt: 0, max: 10000 }),
+  body('unit').optional().isIn(['g', 'ml']),
+  body('meal_type').optional({ values: 'null' }).isString(),
+  body('source').optional({ values: 'null' }).isIn(FOOD_SOURCES),
+  body('source_ref').optional({ values: 'null' }).isString().isLength({ max: 255 }),
+  body('image').optional({ values: 'null' }).isString().isLength({ max: 500 }),
+  body('date').optional().isISO8601(),
+  ...macroValidators
 ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-  const { date, food_name, quantity, unit, meal_type, calories, proteins, carbs, fats } = req.body;
-  const safeName = db.sanitizeText(food_name, { maxLength: 255 });
-  if (!safeName) return res.status(400).json({ error: 'Nom de l\'aliment requis' });
-  const safeQuantity = quantity === undefined ? 100 : Number(quantity);
-  if (!Number.isFinite(safeQuantity) || safeQuantity < 0 || safeQuantity > 10000) {
-    return res.status(400).json({ error: 'Quantité invalide' });
-  }
-  const mt = normalizeMealType(meal_type);
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
+  const { date, food_name, quantity, unit, meal_type, source, source_ref, image, calories, proteins, carbs, fats } = req.body;
   try {
-    const d = db.normalizeDate(date) || new Date().toISOString().slice(0, 10);
-    const info = await db.run(
-      'INSERT INTO food_entries (user_id, date, food_name, quantity, unit, meal_type, calories, proteins, carbs, fats) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      req.userId, d, safeName, safeQuantity, db.sanitizeText(unit, { maxLength: 10 }) || 'g', mt, safeNumber(calories, 0), safeNumber(proteins, 0), safeNumber(carbs, 0), safeNumber(fats, 0)
-    );
-    const entry = await db.get('SELECT * FROM food_entries WHERE id = ?', info.lastInsertRowid);
-    res.status(201).json({ entry, totals: await totalsForDate(req.userId, d), goal: await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId) });
+    const entry = await insertEntry(req.userId, {
+      date: db.normalizeDate(date) || new Date().toISOString().slice(0, 10),
+      food_name: db.sanitizeText(food_name, { maxLength: 255 }),
+      quantity: safeNumber(quantity, 100),
+      unit: unit || 'g',
+      meal_type: normalizeMealType(meal_type),
+      source: source || 'manual',
+      source_ref: source_ref || null,
+      image_url: httpsImage(image) || null,
+      calories: safeNumber(calories),
+      proteins: safeNumber(proteins),
+      carbs: safeNumber(carbs),
+      fats: safeNumber(fats)
+    });
+    res.status(201).json(await journalResponse(req.userId, entry));
   } catch (e) {
+    console.error('Ajout au journal :', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
-// Modifier un repas (quantité, type de repas, macros — recalculés côté client)
+// Modifier une entrée. Quand seule la quantité change, les macros suivent la même
+// proportion : elles restent liées à l'aliment d'origine.
 router.put('/entries/:id', [
   param('id').isInt(),
-  body('quantity').optional().isFloat({ min: 0, max: 10000 }),
-  body('unit').optional().isString().isLength({ max: 10 }),
-  body('meal_type').optional().isString(),
-  body('calories').optional().isNumeric(),
-  body('proteins').optional().isNumeric(),
-  body('carbs').optional().isNumeric(),
-  body('fats').optional().isNumeric(),
-  body('food_name').optional().isString().isLength({ max: 255 })
+  body('quantity').optional().isFloat({ gt: 0, max: 10000 }),
+  body('unit').optional().isIn(['g', 'ml']),
+  body('meal_type').optional({ values: 'null' }).isString(),
+  body('food_name').optional().isString().isLength({ max: 255 }),
+  ...macroValidators
 ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
     const entry = await db.get('SELECT * FROM food_entries WHERE id = ? AND user_id = ?', req.params.id, req.userId);
     if (!entry) return res.status(404).json({ error: 'Entrée introuvable' });
-    const { quantity, unit, meal_type, calories, proteins, carbs, fats, food_name } = req.body;
-    const safeName = food_name === undefined ? entry.food_name : db.sanitizeText(food_name, { maxLength: 255 });
-    const mt = normalizeMealType(meal_type);
-    const safeQuantity = quantity === undefined ? entry.quantity : Number(quantity);
-    if (!Number.isFinite(safeQuantity) || safeQuantity < 0 || safeQuantity > 10000) {
-      return res.status(400).json({ error: 'Quantité invalide' });
-    }
+    const { quantity, unit, meal_type, food_name } = req.body;
+    const newQuantity = safeNumber(quantity, entry.quantity);
+    const ratio = entry.quantity > 0 ? newQuantity / entry.quantity : 1;
+    const macro = (key) => safeNumber(req.body[key], (entry[key] || 0) * ratio);
     await db.run(
-      `UPDATE food_entries SET
-        food_name = ?, quantity = ?, unit = ?, meal_type = ?,
-        calories = ?, proteins = ?, carbs = ?, fats = ?
-       WHERE id = ?`,
-      safeName || entry.food_name,
-      safeQuantity,
-      db.sanitizeText(unit, { maxLength: 10 }) || entry.unit,
-      mt !== null ? mt : entry.meal_type,
-      safeNumber(calories, entry.calories),
-      safeNumber(proteins, entry.proteins),
-      safeNumber(carbs, entry.carbs),
-      safeNumber(fats, entry.fats),
-      req.params.id
+      `UPDATE food_entries SET food_name = ?, quantity = ?, unit = ?, meal_type = ?,
+        calories = ?, proteins = ?, carbs = ?, fats = ? WHERE id = ?`,
+      db.sanitizeText(food_name, { maxLength: 255 }) || entry.food_name,
+      newQuantity,
+      unit || entry.unit,
+      normalizeMealType(meal_type) || entry.meal_type,
+      macro('calories'), macro('proteins'), macro('carbs'), macro('fats'),
+      entry.id
     );
-    const updated = await db.get('SELECT * FROM food_entries WHERE id = ?', req.params.id);
-    res.json({ entry: updated, totals: await totalsForDate(req.userId, entry.date), date: entry.date });
+    const updated = await db.get('SELECT * FROM food_entries WHERE id = ?', entry.id);
+    res.json(await journalResponse(req.userId, updated));
   } catch (e) {
+    console.error('Modification du journal :', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
@@ -136,7 +153,7 @@ router.put('/entries/:id', [
 // Supprimer un aliment
 router.delete('/entries/:id', [ param('id').isInt() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
     const entry = await db.get('SELECT * FROM food_entries WHERE id = ? AND user_id = ?', req.params.id, req.userId);
     if (!entry) return res.status(404).json({ error: 'Entrée introuvable' });
@@ -155,7 +172,7 @@ router.put('/goals', [
   body('fats').optional().isFloat({ min: 0 })
 ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { calories, proteins, carbs, fats } = req.body;
   try {
     const safeCalories = safeNumber(calories, 0);
@@ -181,9 +198,9 @@ router.put('/goals', [
 // Récupère les entrées d'eau d'une date + total + objectif
 router.get('/water', [ query('date').optional().isISO8601() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
-    const date = req.query.date || new Date().toISOString().slice(0, 10);
+    const date = db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10);
     const entries = await db.all(
       'SELECT * FROM water_entries WHERE user_id = ? AND date = ? ORDER BY id DESC',
       req.userId, date
@@ -204,7 +221,7 @@ router.get('/water', [ query('date').optional().isISO8601() ], async (req, res) 
 // Ajoute une entrée d'eau (verre d'eau)
 router.post('/water', [ body('amount_ml').isInt({ min: 1, max: 2000 }), body('date').optional().isISO8601() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { amount_ml, date } = req.body;
   try {
     const d = db.normalizeDate(date) || new Date().toISOString().slice(0, 10);
@@ -226,7 +243,7 @@ router.post('/water', [ body('amount_ml').isInt({ min: 1, max: 2000 }), body('da
 // Supprime une entrée d'eau
 router.delete('/water/:id', [ param('id').isInt() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
     const entry = await db.get('SELECT * FROM water_entries WHERE id = ? AND user_id = ?', req.params.id, req.userId);
     if (!entry) return res.status(404).json({ error: 'Entrée introuvable' });
@@ -240,7 +257,7 @@ router.delete('/water/:id', [ param('id').isInt() ], async (req, res) => {
 // Met à jour l'objectif d'eau quotidien
 router.put('/water-goal', [ body('goal_ml').isInt({ min: 100, max: 10000 }) ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { goal_ml } = req.body;
   try {
     const g = db.parsePositiveInt(goal_ml, 100, 10000);
@@ -258,313 +275,216 @@ router.put('/water-goal', [ body('goal_ml').isInt({ min: 100, max: 10000 }) ], a
   }
 });
 
-// ---- RECHERCHE LOCALE D'ALIMENTS (table aliments) ----
-async function searchGenericFoods(q, limit) {
-  const term = (q || '').trim();
-  if (!term) return [];
-
+// ---- RECHERCHE D'ALIMENTS ----
+// La table generic_foods fait foi pour les valeurs ; le fichier de référence ajoute
+// les synonymes et les portions, et sert de secours si la table est inaccessible.
+async function genericFoodRows() {
+  const reference = loadReferenceFoods();
   try {
-    const rows = await db.all(
-      `SELECT id, name, category, source_name, source_url, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g, fiber_g_100g, sugar_g_100g, salt_g_100g, sodium_g_100g, quantity
-       FROM generic_foods
-       WHERE name LIKE ? OR category LIKE ?
-       ORDER BY name ASC
-       LIMIT ?`,
-      `%${term}%`, `%${term}%`, limit
-    );
-
-    if (rows && rows.length) {
-      return rows.map((row) => ({
-        ...row,
-        calories: Number(row.calories_per_100g || 0),
-        proteins: Number(row.protein_g_100g || 0),
-        carbs: Number(row.carbs_g_100g || 0),
-        fats: Number(row.fat_g_100g || 0),
-        fibers: Number(row.fiber_g_100g || 0),
-        sugars: Number(row.sugar_g_100g || 0),
-        salt: Number(row.salt_g_100g || 0),
-        sodium: Number(row.sodium_g_100g || 0),
-        _generic: true,
-        sourceLabel: 'USDA / CIQUAL',
-        quantity: row.quantity || '100 g'
-      }));
-    }
-  } catch (error) {
-    // ignore and fallback to bundled seed data
-  }
-
-  return loadReferenceFoods()
-    .filter((food) => {
-      const haystack = `${food.name || ''} ${food.category || ''}`.toLowerCase();
-      return haystack.includes(term.toLowerCase());
-    })
-    .slice(0, limit)
-    .map((food) => ({
-      id: food.id,
-      name: food.name,
-      category: food.category || null,
-      calories: Number(food.calories_per_100g || 0),
-      proteins: Number(food.protein_g_100g || 0),
-      carbs: Number(food.carbs_g_100g || 0),
-      fats: Number(food.fat_g_100g || 0),
-      fibers: Number(food.fiber_g_100g || 0),
-      sugars: Number(food.sugar_g_100g || 0),
-      salt: Number(food.salt_g_100g || 0),
-      sodium: Number(food.sodium_g_100g || 0),
-      _generic: true,
-      sourceLabel: 'USDA / CIQUAL',
-      quantity: food.quantity || '100 g'
-    }));
-}
-
-function fetchJson(url) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { Accept: 'application/json' } }, (res) => {
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-          try {
-            resolve(JSON.parse(data));
-          } catch (error) {
-            reject(new Error('Réponse OpenFoodFacts invalide'));
-          }
-        } else {
-          reject(new Error('OpenFoodFacts indisponible'));
-        }
-      });
+    const rows = await db.all('SELECT * FROM generic_foods');
+    if (!rows.length) return reference;
+    const byName = new Map(reference.map((food) => [food.name, food]));
+    return rows.map((row) => {
+      const extra = byName.get(row.name) || {};
+      return { ...row, aliases: extra.aliases, portions: extra.portions, liquid: extra.liquid };
     });
-
-    req.on('error', reject);
-    req.setTimeout(8000, () => {
-      req.destroy(new Error('Timeout OpenFoodFacts'));
-    });
-  });
-}
-
-async function searchOpenFoodFacts(q, limit) {
-  const url = new URL('https://world.openfoodfacts.org/cgi/search.pl');
-  url.searchParams.set('search_terms', q);
-  url.searchParams.set('search_simple', '1');
-  url.searchParams.set('action', 'process');
-  url.searchParams.set('json', '1');
-  url.searchParams.set('lc', 'fr');
-  url.searchParams.set('cc', 'FR');
-  url.searchParams.set('page_size', String(limit));
-  url.searchParams.set('fields', 'code,product_name,generic_name,brands,quantity,image_front_url,nutriments,ingredients_text_fr,allergens_from_ingredients,nutriscore_grade,nova_group');
-
-  const payload = await fetchJson(url.toString());
-  const products = Array.isArray(payload.products) ? payload.products : [];
-
-  return products
-    .map((p) => {
-      const name = (p.product_name || p.generic_name || '').trim();
-      if (!name) return null;
-      const nutriments = p.nutriments || {};
-      const energy = nutriments['energy-kcal_100g'] ?? nutriments.energy_100g ?? nutriments.energy ?? 0;
-      const calories = Number(energy) || 0;
-      const proteins = Number(nutriments.proteins_100g || 0);
-      const carbs = Number(nutriments.carbohydrates_100g || 0);
-      const fats = Number(nutriments.fat_100g || 0);
-      const fibers = Number(nutriments.fiber_100g || 0);
-      const sugars = Number(nutriments.sugars_100g || 0);
-      const salt = Number(nutriments.salt_100g || 0);
-      const sodium = Number(nutriments.sodium_100g || 0);
-      return {
-        id: p.code || p._id,
-        name,
-        brands: p.brands || '',
-        quantity: p.quantity || '',
-        image: p.image_front_url || '',
-        calories,
-        proteins,
-        carbs,
-        fats,
-        fibers,
-        sugars,
-        salt,
-        sodium,
-        nutriscore: p.nutriscore_grade || '',
-        nova: p.nova_group || null,
-        ingredients: p.ingredients_text_fr || '',
-        allergens: p.allergens_from_ingredients || '',
-        liquid: /ml|cl|l\b/i.test(p.quantity || ''),
-        _remote: true
-      };
-    })
-    .filter(Boolean);
-}
-
-router.get('/search', async (req, res) => {
-  try {
-    const q = (req.query.q || '').trim();
-    if (!q) return res.json([]);
-    const limit = Math.min(parseInt(req.query.limit || '20', 10), 50);
-
-    let localRows = [];
-    try {
-      const like = `%${q}%`;
-      localRows = await db.all(
-        `SELECT code as id, product_name as name, generic_name, brands, quantity,
-                image_url as image, energy_kcal_100g as calories,
-                proteins_100g as proteins, carbohydrates_100g as carbs,
-                fat_100g as fats, fiber_100g as fibers, sugars_100g as sugars,
-                salt_100g as salt, sodium_100g as sodium,
-                nutriscore_grade as nutriscore, nova_group as nova,
-                ingredients_text as ingredients, allergens
-         FROM aliments
-         WHERE product_name LIKE ? OR generic_name LIKE ? OR brands LIKE ?
-         LIMIT ?`,
-        like, like, like, limit
-      );
-    } catch (dbError) {
-      // ignore and fallback to OpenFoodFacts
-    }
-
-    const genericFoods = await searchGenericFoods(q, limit);
-    const remoteResults = await searchOpenFoodFacts(q, limit);
-    const merged = mergeNutritionResults({
-      query: q,
-      genericFoods,
-      localFoods: (localRows || []).map((r) => ({
-        ...r,
-        _local: true,
-        liquid: r.quantity ? /ml|cl|l\b/i.test(r.quantity) : false
-      })),
-      remoteFoods: remoteResults,
-      limit
-    });
-
-    return res.json(merged);
   } catch (e) {
+    return reference;
+  }
+}
+
+async function searchImportedFoods(query, limit) {
+  const terms = buildSearchTerms(query);
+  if (!terms.length) return [];
+  const clause = terms.map(() => '(product_name LIKE ? OR generic_name LIKE ? OR brands LIKE ?)').join(' AND ');
+  const params = terms.flatMap((term) => Array(3).fill(`%${db.escapeLikeTerm(term)}%`));
+  try {
+    const rows = await db.all(`SELECT * FROM aliments WHERE ${clause} LIMIT ?`, ...params, limit);
+    return rows.map(toLocalFood).filter((food) => food.name && food.ref);
+  } catch (e) {
+    console.warn('Recherche dans la table aliments ignorée :', e.message);
+    return [];
+  }
+}
+
+// ?scope=quick : aliments de référence seulement, pour la recherche pendant la frappe.
+// Sinon : référence + produits importés + Open Food Facts.
+// `remote` indique si Open Food Facts a répondu, sans jamais bloquer les autres résultats.
+router.get('/search', async (req, res) => {
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  const quick = req.query.scope === 'quick';
+  const limit = db.parsePositiveInt(req.query.limit, 1, 50) || 25;
+  if (!query) return res.json({ foods: [], remote: 'skipped' });
+  try {
+    let remote = quick ? 'skipped' : 'ok';
+    const [genericRows, localFoods, remoteFoods] = await Promise.all([
+      genericFoodRows(),
+      quick ? [] : searchImportedFoods(query, limit),
+      quick ? [] : openFoodFacts.searchProducts(query, limit).catch((e) => {
+        console.warn('Open Food Facts indisponible :', e.message);
+        remote = 'unavailable';
+        return [];
+      })
+    ]);
+    const foods = mergeNutritionResults({
+      query, limit, genericFoods: genericRows.map(toGenericFoodRow), localFoods, remoteFoods
+    });
+    res.json({ foods, remote });
+  } catch (e) {
+    console.error('Recherche aliments :', e);
     res.status(500).json({ error: 'Recherche impossible pour le moment. Réessaie dans quelques secondes.' });
   }
 });
 
-// Recipes
+// Fiche d'un produit par code-barres
+router.get('/barcode/:code', async (req, res) => {
+  const code = String(req.params.code).trim();
+  if (!/^\d{6,14}$/.test(code)) {
+    return res.status(400).json({ error: 'Un code-barres contient entre 6 et 14 chiffres' });
+  }
+  try {
+    const row = await db.get('SELECT * FROM aliments WHERE code = ? LIMIT 1', code).catch(() => null);
+    const imported = row ? toLocalFood(row) : null;
+    if (imported && imported.name && (imported.calories || imported.proteins || imported.carbs || imported.fats)) {
+      return res.json(imported);
+    }
+    const product = await openFoodFacts.getProduct(code);
+    if (!product) return res.status(404).json({ error: 'Produit introuvable, ou sans valeurs nutritionnelles' });
+    res.json(product);
+  } catch (e) {
+    console.warn('Code-barres, Open Food Facts indisponible :', e.message);
+    res.status(503).json({ error: 'Open Food Facts ne répond pas. Réessaie dans un instant.' });
+  }
+});
+
+// Derniers aliments du journal, ramenés à 100 g pour être rajoutés en un geste
+router.get('/recent', async (req, res) => {
+  try {
+    const rows = await db.all(
+      `SELECT * FROM food_entries
+       WHERE id IN (SELECT MAX(id) FROM food_entries WHERE user_id = ? AND quantity > 0 GROUP BY food_name)
+       ORDER BY id DESC LIMIT 15`,
+      req.userId
+    );
+    res.json(rows.map((row) => {
+      const per100 = (value) => Number(((value || 0) * 100 / row.quantity).toFixed(2));
+      return {
+        source: row.source || 'manual',
+        ref: row.source_ref || '',
+        name: row.food_name,
+        brands: '',
+        image: row.image_url || '',
+        liquid: row.unit === 'ml',
+        portions: [{ label: 'Dernière fois', grams: row.quantity }],
+        calories: per100(row.calories),
+        proteins: per100(row.proteins),
+        carbs: per100(row.carbs),
+        fats: per100(row.fats),
+        fibers: null,
+        sugars: null,
+        salt: null
+      };
+    }));
+  } catch (e) {
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+// ---- RECETTES ----
+async function systemUserId() {
+  const user = await db.get('SELECT id FROM users WHERE email = ? LIMIT 1', 'system@agoge.local');
+  return user ? Number(user.id) : 0;
+}
+
+// Recettes de l'utilisateur + recettes fournies par Agoge
 router.get('/recipes', async (req, res) => {
   try {
-    const systemUser = await db.get(
-      'SELECT id FROM users WHERE email = ? LIMIT 1',
-      'system@agoge.local'
-    );
-
-    const systemUserId = systemUser ? Number(systemUser.id) : null;
-
-    const params = [req.userId];
-
-    const whereClause = systemUserId !== null
-      ? 'WHERE r.user_id = ? OR r.user_id = ?'
-      : 'WHERE r.user_id = ?';
-
-    if (systemUserId !== null) {
-      params.push(systemUserId);
-    }
-
     const recipes = await db.all(
-      `SELECT
-        r.id,
-        r.name,
-        r.description,
-        r.serving_size_g,
-        r.calories,
-        r.proteins,
-        r.carbs,
-        r.fats,
-        JSON_ARRAYAGG(
-          JSON_OBJECT(
-            'name', ri.name,
-            'grams', ri.grams,
-            'calories_per_100g', ri.calories_per_100g,
-            'protein_g_100g', ri.protein_g_100g,
-            'carbs_g_100g', ri.carbs_g_100g,
-            'fat_g_100g', ri.fat_g_100g
-          )
-        ) AS ingredients
-      FROM recipes r
-      LEFT JOIN recipe_ingredients ri ON ri.recipe_id = r.id
-      ${whereClause}
-      GROUP BY
-        r.id,
-        r.name,
-        r.description,
-        r.serving_size_g,
-        r.calories,
-        r.proteins,
-        r.carbs,
-        r.fats
-      ORDER BY r.id DESC`,
-      ...params
+      'SELECT * FROM recipes WHERE user_id IN (?, ?) ORDER BY (user_id = ?) DESC, name',
+      req.userId, await systemUserId(), req.userId
     );
-
-    const normalized = recipes.map((recipe) => ({
+    const ingredients = recipes.length
+      ? await db.all('SELECT * FROM recipe_ingredients WHERE recipe_id IN (?) ORDER BY id', recipes.map((r) => r.id))
+      : [];
+    res.json(recipes.map(({ user_id, ...recipe }) => ({
       ...recipe,
-      ingredients: Array.isArray(recipe.ingredients)
-        ? recipe.ingredients
-        : recipe.ingredients
-          ? JSON.parse(recipe.ingredients)
-          : []
-    }));
-
-    res.json(normalized);
-
+      own: user_id === req.userId,
+      ingredients: ingredients.filter((i) => i.recipe_id === recipe.id)
+    })));
   } catch (e) {
-    console.error('❌ ERREUR RECIPES COMPLÈTE :', e);
-
-    res.status(500).json({
-      error: 'Impossible de charger les recettes',
-      debug: e.message
-    });
+    console.error('Liste des recettes :', e);
+    res.status(500).json({ error: 'Impossible de charger les recettes' });
   }
 });
 
 router.post('/recipes', validators.recipeCreate, async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-    const { name, description, ingredients = [] } = req.body;
-    if (!name || !Array.isArray(ingredients) || ingredients.length === 0) {
-      return res.status(400).json({ error: 'Nom et ingrédients requis' });
+    const { resolved, unknown } = resolveRecipeIngredients(req.body.ingredients, await genericFoodRows());
+    if (unknown.length) {
+      return res.status(400).json({ error: `Ingrédient introuvable : ${unknown.join(', ')}` });
     }
-
-    const lookupRows = await db.all('SELECT name, category, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g FROM generic_foods');
-    const resolvedIngredients = resolveRecipeIngredients(ingredients, lookupRows);
-    const totals = calculateRecipeTotals({ name, ingredients: resolvedIngredients });
-    const recipeInfo = await db.run(
+    const name = db.sanitizeText(req.body.name, { maxLength: 255 });
+    const description = db.sanitizeText(req.body.description, { maxLength: 2000 }) || '';
+    const totals = calculateRecipeTotals({ name, ingredients: resolved });
+    const info = await db.run(
       `INSERT INTO recipes (user_id, name, description, serving_size_g, calories, proteins, carbs, fats)
        VALUES (?,?,?,?,?,?,?,?)`,
-      req.userId, name, description || '', totals.serving_size_g, totals.calories, totals.proteins, totals.carbs, totals.fats
+      req.userId, name, description, totals.serving_size_g, totals.calories, totals.proteins, totals.carbs, totals.fats
     );
-
-    const recipeId = recipeInfo.lastInsertRowid;
-    for (const ingredient of resolvedIngredients) {
-      await db.run(
-        `INSERT INTO recipe_ingredients (recipe_id, name, grams, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g)
-         VALUES (?,?,?,?,?,?,?)`,
-        recipeId, ingredient.name, ingredient.grams, ingredient.calories_per_100g || 0, ingredient.protein_g_100g || 0, ingredient.carbs_g_100g || 0, ingredient.fat_g_100g || 0
-      );
-    }
-
-    res.status(201).json({ id: recipeId, ...totals, description: description || '', ingredients: resolvedIngredients });
+    await db.insertRecipeIngredients(info.lastInsertRowid, resolved);
+    res.status(201).json({ id: info.lastInsertRowid, ...totals, description, own: true, ingredients: resolved });
   } catch (e) {
+    console.error('Création de recette :', e);
     res.status(500).json({ error: 'Impossible de créer la recette' });
   }
 });
 
-router.post('/recipes/:id/add', async (req, res) => {
+router.delete('/recipes/:id', [param('id').isInt()], async (req, res) => {
   try {
-    const recipe = await db.get('SELECT * FROM recipes WHERE id = ? AND user_id = ?', req.params.id, req.userId);
-    if (!recipe) return res.status(404).json({ error: 'Recette introuvable' });
-
-    const date = req.body.date || new Date().toISOString().slice(0, 10);
-    const info = await db.run(
-      'INSERT INTO food_entries (user_id, date, food_name, quantity, unit, meal_type, calories, proteins, carbs, fats) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      req.userId, date, recipe.name, recipe.serving_size_g || 100, 'g', normalizeMealType(req.body.meal_type), recipe.calories || 0, recipe.proteins || 0, recipe.carbs || 0, recipe.fats || 0
-    );
-    const entry = await db.get('SELECT * FROM food_entries WHERE id = ?', info.lastInsertRowid);
-    res.status(201).json({ entry, totals: await totalsForDate(req.userId, date), goal: await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId) });
+    const result = await db.run('DELETE FROM recipes WHERE id = ? AND user_id = ?', req.params.id, req.userId);
+    if (!result.changes) return res.status(404).json({ error: 'Recette introuvable' });
+    res.json({ success: true });
   } catch (e) {
+    res.status(500).json({ error: 'Impossible de supprimer la recette' });
+  }
+});
+
+// Ajoute une recette (la sienne ou une recette fournie) au journal
+router.post('/recipes/:id/add', [
+  param('id').isInt(),
+  body('grams').optional().isFloat({ gt: 0, max: 10000 }),
+  body('date').optional().isISO8601()
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
+  try {
+    const recipe = await db.get(
+      'SELECT * FROM recipes WHERE id = ? AND user_id IN (?, ?)',
+      req.params.id, req.userId, await systemUserId()
+    );
+    if (!recipe) return res.status(404).json({ error: 'Recette introuvable' });
+    const total = recipe.serving_size_g || 100;
+    const grams = safeNumber(req.body.grams, total);
+    const ratio = grams / total;
+    const entry = await insertEntry(req.userId, {
+      date: db.normalizeDate(req.body.date) || new Date().toISOString().slice(0, 10),
+      food_name: recipe.name,
+      quantity: grams,
+      unit: 'g',
+      meal_type: normalizeMealType(req.body.meal_type),
+      source: 'recipe',
+      source_ref: String(recipe.id),
+      image_url: null,
+      calories: (recipe.calories || 0) * ratio,
+      proteins: (recipe.proteins || 0) * ratio,
+      carbs: (recipe.carbs || 0) * ratio,
+      fats: (recipe.fats || 0) * ratio
+    });
+    res.status(201).json(await journalResponse(req.userId, entry));
+  } catch (e) {
+    console.error('Ajout de recette :', e);
     res.status(500).json({ error: 'Impossible d’ajouter la recette' });
   }
 });
@@ -572,20 +492,22 @@ router.post('/recipes/:id/add', async (req, res) => {
 // Moyennes 7 jours
 router.get('/stats', async (req, res) => {
   try {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - 6);
+    // Le client envoie sa date locale : à minuit passé, l'UTC du serveur est encore la veille
+    const end = new Date(`${db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10)}T00:00:00Z`);
     const fmt = (d) => d.toISOString().slice(0, 10);
+    const daysBefore = (count) => {
+      const d = new Date(end);
+      d.setUTCDate(d.getUTCDate() - count);
+      return d;
+    };
     const rows = await db.all(
-      'SELECT date, SUM(calories) as cal, SUM(proteins) as p, SUM(carbs) as c, SUM(fats) as f FROM food_entries WHERE user_id = ? AND date >= ? GROUP BY date',
-      req.userId, fmt(start)
+      'SELECT date, SUM(calories) as cal, SUM(proteins) as p, SUM(carbs) as c, SUM(fats) as f FROM food_entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date',
+      req.userId, fmt(daysBefore(6)), fmt(end)
     );
 
     const days = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const key = fmt(d);
+      const key = fmt(daysBefore(i));
       const found = rows.find(r => r.date === key);
       days.push({
         date: key,
@@ -598,8 +520,13 @@ router.get('/stats', async (req, res) => {
 
     const n = days.filter(d => d.calories > 0).length;
     const avg = (key) => n ? days.reduce((s, d) => s + (d[key] || 0), 0) / n : 0;
+    const tracked = await db.all(
+      'SELECT DISTINCT date FROM food_entries WHERE user_id = ? AND date BETWEEN ? AND ?',
+      req.userId, fmt(daysBefore(365)), fmt(end)
+    );
     res.json({
       days,
+      tracked_dates: tracked.map((row) => row.date),
       averages: {
         calories: Math.round(avg('calories')),
         proteins: Math.round(avg('proteins')),

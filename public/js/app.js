@@ -1,278 +1,138 @@
 /* ============================================
-   AGOGE - Application principale (routeur SPA)
+   AGOGE - Démarrage, connexion et navigation
+   Adresses : #/accueil, #/seances, #/seances/12, #/alimentation, #/physique, #/profil
    ============================================ */
 const App = (() => {
-  let currentRoute = 'home';
-  let currentParams = {};
+  const { on, toast } = UI;
+  const $ = (id) => document.getElementById(id);
 
-  // ---------- INIT ----------
-  async function init() {
-    const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname === '0.0.0.0' || window.location.protocol === 'file:';
+  const ROUTES = {
+    accueil: () => HomePage.render(),
+    seances: (id) => (id ? SessionsPage.open(id) : SessionsPage.render()),
+    alimentation: () => NutritionPage.render(),
+    physique: () => BodyPage.render(),
+    profil: () => ProfilePage.render()
+  };
 
-    // Service worker disabled locally to avoid stale assets and fake network errors.
-    if ('serviceWorker' in navigator) {
-      try {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((reg) => reg.unregister()));
-        if (!isLocalHost) {
-          const reg = await navigator.serviceWorker.register('/sw.js');
-          console.log('SW registered', reg);
-          await reg.update();
-        }
-      } catch (e) {
-        console.log('SW registration failed', e);
-      }
-    }
-
-    // Force-refresh stale frontend assets on first load
-    if ('caches' in window) {
-      try {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((key) => caches.delete(key)));
-      } catch (e) {
-        console.log('Cache clear failed', e);
-      }
-    }
-
-    // Listen for sync events from SW
-    if (navigator.serviceWorker) {
-      navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data.type === 'SYNC_NOW') {
-          syncOffline();
-        }
-      });
-    }
-
-    // Online/offline detection
-    window.addEventListener('online', () => {
-      document.getElementById('offline-badge').classList.add('hidden');
-      syncOffline();
-    });
-    window.addEventListener('offline', () => {
-      document.getElementById('offline-badge').classList.remove('hidden');
-    });
-
-    // Auth logout event
-    window.addEventListener('agoge:logout', () => {
-      showAuth();
-    });
-
-    // Bottom nav clicks
-    document.querySelectorAll('.nav-item').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        e.preventDefault();
-        const route = el.dataset.route;
-        if (route) navigate(route);
-      });
-    });
-
-    // Check auth state
-    const token = API.getToken();
-    if (token) {
-      try {
-        const profile = await API.getProfile();
-        if (profile) {
-          ThemeManager.init(profile);
-          showApp();
-          navigate('home');
-          return;
-        }
-      } catch (e) {
-        // Token invalid, show auth
-      }
-    }
-    // Applique le thème local même sur l'écran de connexion
-    ThemeManager.apply(ThemeManager.getCurrent());
-    showAuth();
+  function currentRoute() {
+    const [name, param] = location.hash.replace(/^#\/?/, '').split('/');
+    return ROUTES[name] ? { name, param } : { name: 'accueil' };
   }
 
-  // ---------- AUTH ----------
+  function renderRoute() {
+    if ($('app').hidden) return;
+    UI.closeAllModals();
+    const { name, param } = currentRoute();
+    document.querySelectorAll('.nav a').forEach((link) => {
+      if (link.hash === `#/${name}`) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    ROUTES[name](param && Number(param));
+  }
+
+  function navigate(path) {
+    if (location.hash === `#/${path}`) renderRoute();
+    else location.hash = `#/${path}`;
+  }
+
+  // Recharge les données de la page affichée, sans fermer ce que l'utilisateur est en train de faire
+  function refresh() {
+    const { name, param } = currentRoute();
+    return ROUTES[name](param && Number(param));
+  }
+
+  // ---------- CONNEXION ----------
   function showAuth() {
-    document.getElementById('auth-screen').classList.remove('hidden');
-    document.getElementById('app').classList.add('hidden');
-    document.getElementById('view-container').innerHTML = '';
+    UI.closeAllModals();
+    UI.resetView();
+    SessionsPage.stopRest();
+    $('app').hidden = true;
+    $('auth-screen').hidden = false;
   }
 
-  function showApp() {
-    document.getElementById('auth-screen').classList.add('hidden');
-    document.getElementById('app').classList.remove('hidden');
+  function showApp(user) {
+    if (user && user.theme) ThemeManager.apply(user.theme);
+    $('auth-screen').hidden = true;
+    $('app').hidden = false;
+    renderRoute();
+    sync();
   }
 
-  function setupAuthForms() {
-    // Switch between login/register
-    document.querySelectorAll('[data-auth-switch]').forEach((link) => {
-      link.addEventListener('click', (e) => {
-        e.preventDefault();
-        const form = link.dataset.authSwitch;
-        document.getElementById('login-form').classList.toggle('hidden', form !== 'login');
-        document.getElementById('register-form').classList.toggle('hidden', form !== 'register');
-        document.getElementById('auth-error').classList.add('hidden');
+  function setupAuth() {
+    document.querySelectorAll('[data-auth]').forEach((button) => {
+      button.addEventListener('click', () => {
+        $('login-form').hidden = button.dataset.auth !== 'login';
+        $('register-form').hidden = button.dataset.auth !== 'register';
       });
     });
 
-    // Login
-    document.getElementById('login-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = document.getElementById('login-email').value;
-      const password = document.getElementById('login-password').value;
+    const bind = (form, action) => form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const error = form.querySelector('.form-error');
+      const button = form.querySelector('[type="submit"]');
+      error.hidden = true;
+      button.disabled = true;
       try {
-        const result = await API.login({ email, password });
-        document.getElementById('auth-error').classList.add('hidden');
-        ThemeManager.init(result.user || null);
-        showApp();
-        navigate('home');
-      } catch (err) {
-        showAuthError(err.message);
+        const user = await action(Object.fromEntries(new FormData(form)));
+        form.reset();
+        showApp(user);
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
       }
+      button.disabled = false;
     });
 
-    // Register
-    document.getElementById('register-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = document.getElementById('register-name').value.trim();
-      const email = document.getElementById('register-email').value.trim();
-      const password = document.getElementById('register-password').value;
-      const passwordConfirm = document.getElementById('register-password-confirm').value;
-      const normalizedPassword = String(password).trim();
-      const normalizedPasswordConfirm = String(passwordConfirm).trim();
-      const age = parseInt(document.getElementById('register-age').value) || null;
-      const height = parseInt(document.getElementById('register-height').value) || null;
-      const goal = document.getElementById('register-goal').value;
-
-      if (normalizedPassword !== normalizedPasswordConfirm) {
-        showAuthError('Les mots de passe ne correspondent pas');
-        return;
-      }
-
-      try {
-        const result = await API.register({ name, email, password: normalizedPassword, password_confirm: normalizedPasswordConfirm, age, height, goal });
-        document.getElementById('auth-error').classList.add('hidden');
-        ThemeManager.init(result.user || null);
-        showApp();
-        navigate('home');
-      } catch (err) {
-        showAuthError(err.message);
-      }
+    bind($('login-form'), (data) => API.login(data));
+    bind($('register-form'), (data) => {
+      if (data.password !== data.password_confirm) throw new Error('Les mots de passe ne correspondent pas');
+      return API.register(data);
     });
   }
 
-  function showAuthError(msg) {
-    const el = document.getElementById('auth-error');
-    el.textContent = msg;
-    el.classList.remove('hidden');
+  // ---------- HORS LIGNE ----------
+  async function sync() {
+    const count = await API.syncNow().catch(() => 0);
+    if (!count) return;
+    toast(count > 1 ? `${count} actions synchronisées` : 'Action synchronisée');
+    refresh();
   }
 
-  // ---------- NAVIGATION ----------
-  function navigate(route, params = {}) {
-    currentRoute = route;
-    currentParams = params;
+  function updateOnlineState() {
+    $('offline-badge').hidden = navigator.onLine;
+    if (navigator.onLine) sync();
+  }
 
-    // Update active nav
-    document.querySelectorAll('.nav-item').forEach((el) => {
-      el.classList.toggle('active', el.dataset.route === route);
-    });
+  on({ 'app:reload': () => renderRoute() });
 
-    // Render page
-    switch (route) {
-      case 'home':
-        HomePage.render();
-        break;
-      case 'sessions':
-        if (params.id) SessionsPage.open(params.id);
-        else SessionsPage.render();
-        break;
-      case 'nutrition':
-        NutritionPage.render();
-        break;
-      case 'body':
-        BodyPage.render();
-        break;
-      case 'profile':
-        ProfilePage.render();
-        break;
-      default:
-        HomePage.render();
+  // ---------- DÉMARRAGE ----------
+  async function init() {
+    setupAuth();
+    window.addEventListener('hashchange', renderRoute);
+    window.addEventListener('agoge:logout', showAuth);
+    window.addEventListener('online', updateOnlineState);
+    window.addEventListener('offline', updateOnlineState);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('Mode hors ligne indisponible :', e.message));
     }
 
-    // Scroll to top
-    window.scrollTo(0, 0);
-  }
+    // Raccourcis de l'application installée : /?route=alimentation
+    const shortcut = new URLSearchParams(location.search).get('route');
+    if (ROUTES[shortcut]) history.replaceState(null, '', `/#/${shortcut}`);
 
-  // ---------- OFFLINE SYNC ----------
-  async function syncOffline() {
+    if (!API.getToken()) return showAuth();
     try {
-      const result = await API.syncNow();
-      if (result.synced > 0) {
-        showToast(`${agogeIcon('arrowsRotate')} ${result.synced} action(s) synchronisée(s)`);
-        // Re-render current page to refresh data
-        navigate(currentRoute, currentParams);
-      }
+      showApp(await API.profile());
     } catch (e) {
-      console.log('Sync error', e);
+      // 401 : l'écran de connexion est déjà affiché. Sinon, la page explique le problème.
+      if (e.status !== 401) showApp(null);
     }
+    updateOnlineState();
   }
 
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    t.innerHTML = window.agogeToastMarkup(msg);
-    t.classList.remove('hidden');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add('hidden'), 2500);
-  }
-
-  // Met à jour l'affichage des calories dans l'en-tête
-  function updateHeaderCalories(kcal) {
-    const el = document.getElementById('header-goal-calories');
-    if (!el) return;
-    if (kcal && !isNaN(kcal) && Number(kcal) > 0) {
-      el.textContent = `${Math.round(kcal)} kcal`; el.style.display = 'inline-block';
-    } else {
-      el.textContent = ''; el.style.display = 'none';
-    }
-  }
-
-  // Raccourci global pour ouvrir le calculateur: appuie sur K
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key && ev.key.toLowerCase() === 'k' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) {
-      ev.preventDefault();
-      if (window.NutritionPage && typeof NutritionPage.openCalculator === 'function') {
-        NutritionPage.openCalculator();
-        return;
-      }
-      if (window.CalorieCalculator && typeof CalorieCalculator.showModal === 'function') {
-        CalorieCalculator.showModal({ onUse: (kcal) => { alert('Calculateur: ' + kcal + ' kcal'); } });
-        return;
-      }
-    }
-  });
-
-  // ---------- START ----------
-  document.addEventListener('DOMContentLoaded', () => {
-    setupAuthForms();
-    // Setup global calculator button
-    const gb = document.getElementById('global-calculator-btn');
-    if (gb) {
-      gb.addEventListener('click', (e) => {
-        e.preventDefault();
-        // Prefer NutritionPage handler which shows save form; fallback to CalorieCalculator
-        if (window.NutritionPage && typeof NutritionPage.openCalculator === 'function') {
-          NutritionPage.openCalculator();
-          return;
-        }
-        if (window.CalorieCalculator && typeof CalorieCalculator.showModal === 'function') {
-          CalorieCalculator.showModal({ onUse: (kcal) => { alert('Calculateur: ' + kcal + ' kcal'); } });
-          return;
-        }
-        alert('Calculateur indisponible');
-      });
-    }
-
-    init();
-  });
-
-  // Expose helper to global scope so other modules can update header calories
-  window.updateHeaderCalories = updateHeaderCalories;
-  return { navigate, syncOffline, updateHeaderCalories };
+  document.addEventListener('DOMContentLoaded', init);
+  return { navigate, refresh };
 })();
 
 window.App = App;

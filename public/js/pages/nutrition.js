@@ -2,684 +2,360 @@
    AGOGE - Page Alimentation
    ============================================ */
 const NutritionPage = (() => {
-  let selectedDate = new Date().toISOString().slice(0, 10);
-  let searchResults = [];
-  let currentData = null;
-  let currentFood = null;      // produit en cours d'affichage (détail)
-  let scannerStream = null;    // flux caméra du scan code-barres
-  let scannerStopped = false;
-  let searchRequestId = 0;
+  const { html, icon, num, parse, on, toast } = UI;
 
-  function todayStr() {
-    return new Date().toISOString().slice(0, 10);
+  let date = UI.today();
+  let state = null;          // données affichées
+  let editing = null;        // entrée du journal en cours de modification
+  let draft = null;          // recette en cours de création
+
+  const saved = (result, message) => toast(result && result.queued ? 'Enregistré, sera synchronisé au retour du réseau' : message);
+
+  async function load() {
+    const [journal, recipes, stats, water] = await Promise.all([
+      API.nutrition.entries(date),
+      API.nutrition.recipes().catch(() => []),
+      API.nutrition.stats(UI.today()).catch(() => null),
+      API.nutrition.water(date).catch(() => null)
+    ]);
+    state = { ...journal, recipes, stats, water };
+    return state;
   }
 
-  function goalStatus(value, goal) {
-    if (!goal || goal <= 0) return { cls: '', label: '' };
-    const ratio = value / goal;
-    if (ratio < 0.9) return { cls: 'goal-under', label: "Sous l'objectif" };
-    if (ratio <= 1.0) return { cls: 'goal-ok', label: `${agogeIcon('check')} Objectif atteint` };
-    if (ratio <= 1.15) return { cls: 'goal-warning', label: 'Légèrement dépassé' };
-    return { cls: 'goal-over', label: 'Très dépassé' };
+  const render = () => UI.view('alimentation', load, draw);
+
+  // ---------- PAGE ----------
+  const entryRow = (entry) => html`
+    <li><button type="button" class="row" data-act="entry:edit" data-id="${entry.id}">
+      ${FoodPicker.thumb(entry.image_url, entry.source === 'recipe' ? 'clipboard' : 'bowlFood')}
+      <span class="row-main">
+        <span class="row-title">${entry.food_name}</span>
+        <span class="row-sub">${num(entry.quantity)} ${entry.unit} · P ${num(entry.proteins)}, G ${num(entry.carbs)}, L ${num(entry.fats)}</span>
+      </span>
+      <span class="row-value"><b>${num(entry.calories)}</b><small>kcal</small></span>
+    </button></li>`;
+
+  function mealSection(id, label, entries) {
+    const total = entries.reduce((sum, e) => sum + e.calories, 0);
+    return html`
+      <section class="meal">
+        <div class="meal-head">
+          <h3>${label}</h3>
+          ${entries.length ? html`<span>${num(total)} kcal</span>` : ''}
+          <button type="button" class="icon-btn" data-act="journal:add" data-meal="${id}" aria-label="Ajouter : ${label}">${icon('plus')}</button>
+        </div>
+        ${entries.length ? html`<ul class="rows">${entries.map(entryRow)}</ul>` : ''}
+      </section>`;
   }
 
-  function colorFor(value, goal) {
-    return goalStatus(value, goal).cls;
-  }
-
-  async function render() {
-    const container = document.getElementById('view-container');
-    container.innerHTML = '<div class="loading">Chargement...</div>';
-
-    try {
-      const data = await API.nutrition.entries(selectedDate);
-      const recipes = await API.nutrition.recipes().catch(() => []);
-      currentData = data;
-      // Met à jour l'affichage global des calories
-      try { if (window.updateHeaderCalories) window.updateHeaderCalories(currentData?.goal?.calories); } catch (e) {}
-      const { entries, totals, goal } = data;
-
-      const calStatus = goalStatus(totals.calories, goal?.calories);
-      const protStatus = goalStatus(totals.proteins, goal?.proteins);
-      const carbStatus = goalStatus(totals.carbs, goal?.carbs);
-      const fatStatus = goalStatus(totals.fats, goal?.fats);
-
-      const entriesHtml = entries.length ? entries.map((e) => `
-        <div class="food-entry">
-          <div>
-            <div class="fe-name">${e.food_name}</div>
-            <div class="fe-macros">${Math.round(e.quantity)}${e.unit} • ${Math.round(e.calories)} kcal • P ${Math.round(e.proteins)}g • G ${Math.round(e.carbs)}g • L ${Math.round(e.fats)}g</div>
-          </div>
-          <button class="fe-del" onclick="NutritionPage.removeEntry(${e.id})">✕</button>
+  function draw({ entries, totals, goal, recipes, stats, water }) {
+    const others = entries.filter((e) => !FoodPicker.MEALS.some(([id]) => id === e.meal_type));
+    return html`
+      <header class="page-head">
+        <h1>Alimentation</h1>
+        <div class="day-nav">
+          <button type="button" class="icon-btn" data-act="journal:day" data-step="-1" aria-label="Jour précédent">${icon('arrowLeft')}</button>
+          <label><span>${UI.relativeDay(date)}</span><input type="date" value="${date}" max="${UI.addDays(UI.today(), 365)}" data-change="journal:date" aria-label="Choisir une date"></label>
+          <button type="button" class="icon-btn" data-act="journal:day" data-step="1" aria-label="Jour suivant">${icon('arrowRight')}</button>
         </div>
-      `).join('') : `<div class="empty-state">Rien pour l'instant. Recherche un aliment ou crée une recette pour commencer ton journal alimentaire ${agogeIcon('apple')}</div>`;
+      </header>
 
-      container.innerHTML = `
-        <div class="page-title">${agogeIcon('bowlFood')} Alimentation</div>
-        <div class="page-subtitle">Suis tes calories et tes macros chaque jour</div>
+      <button type="button" class="searchbar" data-act="journal:add">${icon('magnify')} Chercher un aliment à ajouter</button>
 
-        <div class="hero-card">
-          <div class="hero-title">Journal du jour</div>
-          <div class="hero-subtitle">Ajoute rapidement tes aliments et garde un œil sur tes objectifs.</div>
-          <div class="summary-pills">
-            <span class="summary-pill">${agogeIcon('fire')} ${Math.round(totals.calories)} kcal</span>
-            <span class="summary-pill">${agogeIcon('dumbbell')} ${Math.round(totals.proteins)}g prot</span>
-            <span class="summary-pill">${agogeIcon('bread')} ${Math.round(totals.carbs)}g glucides</span>
-          </div>
-          <div style="margin-top:10px">
-            <button class="btn btn-outline" onclick="NutritionPage.openCalculator()">${agogeIcon('fire')} Calculateur calorique</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">${agogeIcon('calendar')} Choisis la date</div>
-              <div class="card-subtitle">Sélectionne le jour que tu veux éditer</div>
+      <div class="columns">
+        <div class="col-main">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Journal</h2>
+              ${entries.length ? html`<span class="muted">${entries.length} aliment${entries.length > 1 ? 's' : ''}</span>` : ''}
             </div>
-            <button class="btn btn-sm btn-outline" onclick="NutritionPage.goalModal()">${agogeIcon('sliders')} Objectifs</button>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
-            <input type="date" value="${selectedDate}" onchange="NutritionPage.setDate(this.value)" style="padding:8px;background:var(--bg-input);border:1px solid #333;border-radius:8px;color:var(--text);font-size:13px">
-          </div>
-          <div class="search-bar">
-            <div style="display:flex;flex-direction:column;flex:1">
-              <div style="font-size:13px;color:var(--text-dim);margin-bottom:6px">Recherche d'aliment</div>
-              <input type="text" id="food-search" placeholder="Rechercher un aliment (ex: poulet, riz...)" onkeydown="if(event.key==='Enter')NutritionPage.search()">
+            ${FoodPicker.MEALS.map(([id, label]) => mealSection(id, label, entries.filter((e) => e.meal_type === id)))}
+            ${others.length ? mealSection('', 'Sans repas précisé', others) : ''}
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Recettes</h2>
+              <button type="button" class="btn btn-small" data-act="recipe:new">${icon('plus')} Créer</button>
             </div>
-            <button class="btn btn-outline" title="Scanner un code-barres" onclick="NutritionPage.scanBarcode()">${agogeIcon('camera')}</button>
-            <button class="btn btn-primary" onclick="NutritionPage.search()">${agogeIcon('magnify')}</button>
-          </div>
-          <div id="food-results"></div>
+            <ul class="rows">
+              ${recipes.map((recipe) => html`
+                <li><button type="button" class="row" data-act="recipe:open" data-id="${recipe.id}">
+                  <span class="row-main">
+                    <span class="row-title">${recipe.name} ${recipe.own ? html`<span class="badge">Perso</span>` : ''}</span>
+                    <span class="row-sub">${num(recipe.serving_size_g)} g · P ${num(recipe.proteins)}, G ${num(recipe.carbs)}, L ${num(recipe.fats)}</span>
+                  </span>
+                  <span class="row-value"><b>${num(recipe.calories)}</b><small>kcal</small></span>
+                </button></li>`)}
+            </ul>
+          </section>
         </div>
 
-        <div class="section-title" style="margin-top:16px">Totaux du jour</div>
-        <div class="nutri-total">
-          <div class="nutri-box">
-            <div class="n-value ${colorFor(totals.calories, goal?.calories)}">${Math.round(totals.calories)}</div>
-            <div class="n-label">Calories</div>
-            <div class="n-goal">/ ${goal ? Math.round(goal.calories) : '—'}</div>
-          </div>
-          <div class="nutri-box">
-            <div class="n-value ${colorFor(totals.proteins, goal?.proteins)}">${Math.round(totals.proteins)}</div>
-            <div class="n-label">Protéines</div>
-            <div class="n-goal">/ ${goal ? Math.round(goal.proteins) : '—'}g</div>
-          </div>
-          <div class="nutri-box">
-            <div class="n-value ${colorFor(totals.carbs, goal?.carbs)}">${Math.round(totals.carbs)}</div>
-            <div class="n-label">Glucides</div>
-            <div class="n-goal">/ ${goal ? Math.round(goal.carbs) : '—'}g</div>
-          </div>
-          <div class="nutri-box">
-            <div class="n-value ${colorFor(totals.fats, goal?.fats)}">${Math.round(totals.fats)}</div>
-            <div class="n-label">Lipides</div>
-            <div class="n-goal">/ ${goal ? Math.round(goal.fats) : '—'}g</div>
-          </div>
-        </div>
-
-        ${goal ? `
-          <div class="card">
-            <div class="card-title" style="font-size:14px">Statut objectifs</div>
-            <div style="margin-top:8px;font-size:13px">
-              <div class="macro-row"><span style="font-size:12px">${agogeIcon('fire')} Calories : <b class="${calStatus.cls}">${calStatus.label}</b></span></div>
-              <div class="macro-row"><span style="font-size:12px">${agogeIcon('dumbbell')} Protéines : <b class="${protStatus.cls}">${protStatus.label}</b></span></div>
-              <div class="macro-row"><span style="font-size:12px">${agogeIcon('bread')} Glucides : <b class="${carbStatus.cls}">${carbStatus.label}</b></span></div>
-              <div class="macro-row"><span style="font-size:12px">${agogeIcon('seedling')} Lipides : <b class="${fatStatus.cls}">${fatStatus.label}</b></span></div>
+        <div class="col-side">
+          <section class="panel panel-first">
+            <div class="panel-head">
+              <h2>Bilan du jour</h2>
+              <button type="button" class="link" data-act="goals:edit">Objectifs</button>
             </div>
-          </div>
-        ` : ''}
-
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title">${agogeIcon('clipboard')} Aliments du jour</div>
-            <button class="btn btn-sm btn-outline" onclick="NutritionPage.goalModal()">${agogeIcon('sliders')} Objectifs</button>
-          </div>
-          ${entriesHtml}
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">${agogeIcon('bowlFood')} Recettes rapides</div>
-              <div class="card-subtitle">Ajoute un plat complet en un clic</div>
-            </div>
-            <button class="btn btn-sm btn-primary" onclick="NutritionPage.createRecipeModal()">+Créer</button>
-          </div>
-          <div style="display:grid;gap:8px">
-            ${recipes.length ? recipes.map((recipe) => `
-              <div class="recipe-card">
-                <div class="f-name">${recipe.name}</div>
-                <div class="recipe-meta">${Math.round(recipe.calories)} kcal • P ${Math.round(recipe.proteins)}g • G ${Math.round(recipe.carbs)}g • L ${Math.round(recipe.fats)}g</div>
-                <div class="recipe-actions">
-                  <button class="btn btn-sm btn-outline" onclick="NutritionPage.addRecipe(${recipe.id})">Ajouter</button>
-                </div>
+            ${UI.daySummary(totals, goal)}
+            ${goal && goal.calories > 0 ? '' : html`<button type="button" class="btn btn-block" data-act="goals:edit">Définir mes objectifs</button>`}
+          </section>
+          ${water ? UI.waterPanel(water, date) : ''}
+          ${stats ? html`
+            <section class="panel">
+              <div class="panel-head">
+                <h2>7 derniers jours</h2>
+                ${stats.averages.tracked_days ? html`<span class="muted">Moyenne ${num(stats.averages.calories)} kcal</span>` : ''}
               </div>
-            `).join('') : '<div class="empty-state">Aucune recette pour le moment. Crée ta première recette pour gagner du temps.</div>'}
-          </div>
+              ${stats.averages.tracked_days
+                ? html`<div class="chart-box" data-mount="chart:calories"></div>`
+                : html`<p class="muted">Tes calories de la semaine s'affichent ici dès ton premier aliment.</p>`}
+              ${stats.averages.tracked_days && goal && goal.calories > 0 ? html`<p class="hint chart-legend"><i></i> Objectif : ${num(goal.calories)} kcal</p>` : ''}
+            </section>` : ''}
         </div>
-
-        ${await statsHtml()}
-
-        <div style="height:24px"></div>
-      `;
-    } catch (e) {
-      container.innerHTML = `
-        <div class="card">
-          <div class="card-title" style="color:var(--danger)">${agogeIcon('warning')} Erreur</div>
-          <p class="card-subtitle">${e.message}</p>
-        </div>
-      `;
-    }
+      </div>`;
   }
 
-  async function statsHtml() {
-    try {
-      const stats = await API.nutrition.stats();
-      return `
-        <div class="section-title">${agogeIcon('chart')} Moyenne sur 7 jours</div>
-        <div class="card">
-          <div class="week-avg">
-            <div class="avg-box">
-              <div class="avg-value">${Math.round(stats.averages.calories)}</div>
-              <div class="avg-label">Kcal</div>
-            </div>
-            <div class="avg-box">
-              <div class="avg-value">${Math.round(stats.averages.proteins)}g</div>
-              <div class="avg-label">Protéines</div>
-            </div>
-            <div class="avg-box">
-              <div class="avg-value">${Math.round(stats.averages.carbs)}g</div>
-              <div class="avg-label">Glucides</div>
-            </div>
-            <div class="avg-box">
-              <div class="avg-value">${Math.round(stats.averages.fats)}g</div>
-              <div class="avg-label">Lipides</div>
-            </div>
-          </div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:10px;text-align:center">
-            Basé sur ${stats.averages.tracked_days} jour(s) suivi(s) sur 7
-          </div>
-        </div>
-      `;
-    } catch (e) {
-      return `<div class="section-title">${agogeIcon('chart')} Moyenne sur 7 jours</div><div class="card"><p class="card-subtitle">Disponible hors-ligne après chargement.</p></div>`;
-    }
-  }
-
-  function setDate(date) {
-    selectedDate = date;
-    render();
-  }
-
-  // ---------- RECHERCHE OPENFOODFACTS ----------
-  function nutriscoreBadge(grade) {
-    if (!grade) return '';
-    const g = grade.toUpperCase();
-    const labels = { A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
-    if (!labels[g]) return '';
-    return `<span class="nutriscore nutriscore-${g.toLowerCase()}" title="Nutri-Score ${g}">${g}</span>`;
-  }
-
-  function macroLine(food) {
-    const per = food.liquid ? '100 ml' : '100 g';
-    return `${Math.round(food.calories)} kcal • P ${food.proteins}g • G ${food.carbs}g • L ${food.fats}g / ${per}`;
-  }
-
-  function foodResultHtml(r, i) {
-    const img = r.image
-      ? `<img src="${r.image}" alt="" loading="lazy" crossorigin="anonymous" onerror="this.style.display='none'">`
-      : `<div class="f-thumb f-thumb-placeholder">${agogeIcon('bowlFood')}</div>`;
-    return `
-      <div class="food-result" onclick="NutritionPage.showFoodDetail(${i})">
-        <div class="f-thumb">${img}</div>
-        <div class="f-info">
-          <div class="f-name">${r.name} ${nutriscoreBadge(r.nutriscore)}</div>
-          ${r.brands ? `<div class="f-brand">${r.brands}</div>` : ''}
-          ${r._generic ? `<div class="f-brand">Source : ${r.sourceLabel || 'USDA / CIQUAL'}</div>` : ''}
-          <div class="f-nutri">${macroLine(r)}</div>
-        </div>
-        <button class="f-add" title="Voir le détail">›</button>
-      </div>
-    `;
-  }
-
-  async function search() {
-    const input = document.getElementById('food-search');
-    const query = input.value.trim();
-    if (!query) return;
-    const resultsDiv = document.getElementById('food-results');
-    const requestId = ++searchRequestId;
-    resultsDiv.innerHTML = `<div class="empty-state">${agogeIcon('magnify')} Recherche en cours…</div>`;
-    try {
-      searchResults = await API.searchFood(query);
-      // Filter out items with no nutrition to keep results relevant
-      searchResults = (searchResults || []).filter((f) => {
-        const cals = Number(f.calories || f.calories_per_100g || 0);
-        const prot = Number(f.proteins || f.protein_g_100g || 0);
-        const carbs = Number(f.carbs || f.carbs_g_100g || 0);
-        const fats = Number(f.fats || f.fat_g_100g || 0);
-        return (cals || prot || carbs || fats) > 0;
-      });
-      if (requestId !== searchRequestId) return;
-      resultsDiv.innerHTML = searchResults.length
-        ? searchResults.map(foodResultHtml).join('')
-        : '<div class="empty-state">Aucun résultat pour cette recherche.</div>';
-    } catch (e) {
-      if (requestId !== searchRequestId) return;
-      resultsDiv.innerHTML = `<div class="empty-state">${agogeIcon('warning')} Recherche impossible pour l’instant. Réessaie dans quelques secondes.</div>`;
-    }
-  }
-
-  function createRecipeModal() {
-    showModal(`
-      <h3>Créer une recette <button class="modal-close" onclick="closeModal()">✕</button></h3>
-      <div class="modal-field">
-        <label>Nom</label>
-        <input type="text" id="recipe-name" placeholder="Ex : Bowl poulet riz">
-      </div>
-      <div class="modal-field">
-        <label>Ingrédients (format simple)</label>
-        <textarea id="recipe-ingredients" placeholder="Poulet blanc 200g
-Riz blanc cuit 250g"></textarea>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="NutritionPage.saveRecipe()">Enregistrer la recette</button>
-    `);
-  }
-
-  async function saveRecipe() {
-    const name = document.getElementById('recipe-name').value.trim();
-    const rawIngredients = document.getElementById('recipe-ingredients').value.trim();
-    if (!name || !rawIngredients) {
-      showToast(`${agogeIcon('warning')} Nom et ingrédients requis`);
-      return;
-    }
-
-    const ingredients = rawIngredients.split(/\n+/).filter(Boolean).map((line) => {
-      const match = line.trim().match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s*(g|kg|ml|cl|l)$/i);
-      if (!match) return null;
-      const [, ingredientName, amountRaw, unit] = match;
-      const amount = parseFloat(amountRaw.replace(',', '.'));
-      const grams = unit.toLowerCase() === 'g' ? amount : unit.toLowerCase() === 'kg' ? amount * 1000 : amount;
-      return {
-        name: ingredientName.trim(),
-        grams,
-        calories_per_100g: 0,
-        protein_g_100g: 0,
-        carbs_g_100g: 0,
-        fat_g_100g: 0
-      };
-    }).filter(Boolean);
-
-    if (!ingredients.length) {
-      showToast(`${agogeIcon('warning')} Format invalide`);
-      return;
-    }
-
-    try {
-      closeModal();
-      const recipe = await API.nutrition.createRecipe({ name, ingredients });
-      showToast(`${agogeIcon('check')} Recette créée`);
-      render();
-      if (recipe && recipe.id) {
-        await API.nutrition.addRecipe(recipe.id, { date: selectedDate, meal_type: 'dejeuner' });
+  // ---------- JOURNAL ----------
+  function addFood(meal) {
+    FoodPicker.open({
+      title: 'Ajouter un aliment',
+      action: 'Ajouter au journal',
+      meal: meal || FoodPicker.currentMeal(),
+      recipes: state ? state.recipes : [],
+      onRecipe: (recipe) => openRecipe(recipe, meal),
+      onPick: async (food, grams, chosenMeal) => {
+        const result = await API.nutrition.addEntry({
+          date,
+          food_name: food.name,
+          quantity: grams,
+          unit: food.liquid ? 'ml' : 'g',
+          meal_type: chosenMeal,
+          source: food.source,
+          source_ref: food.ref || null,
+          image: food.image || null,
+          ...FoodPicker.scale(food, grams)
+        });
+        UI.closeAllModals();
+        saved(result, `${food.name} ajouté`);
+        return App.refresh();
       }
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
+    });
   }
 
-  async function addRecipe(id) {
-    try {
-      await API.nutrition.addRecipe(id, { date: selectedDate, meal_type: 'dejeuner' });
-      showToast(`${agogeIcon('check')} Recette ajoutée au journal`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  // ---------- DÉTAIL PRODUIT ----------
-  async function showFoodDetail(index) {
-    const food = searchResults[index];
-    if (!food) return;
-    if (!food.ingredients && !food.nutriscore && !food.fibers && !food.image) {
-      // Détail incomplet dans la recherche -> on recharge via le barcode
-      try {
-        const detail = await API.getFood(food.id);
-        searchResults[index] = { ...food, ...detail };
-        currentFood = searchResults[index];
-      } catch (e) {
-        currentFood = food;
-      }
-    } else {
-      currentFood = food;
-    }
-    renderFoodModal(currentFood);
-  }
-
-  function renderFoodModal(food) {
-    const img = food.image
-      ? `<img src="${food.image}" alt="${food.name}" class="f-detail-img" crossorigin="anonymous" onerror="this.style.display='none'">`
-      : `<div class="f-detail-img f-detail-img-placeholder">${agogeIcon('bowlFood')}</div>`;
-    const per = food.liquid ? '100 ml' : '100 g';
-    const novaLabel = food.nova ? `• NOVA ${food.nova}` : '';
-
-    const macroCell = (icon, label, value, unit) => `
-      <div class="f-macro">
-        <div class="f-macro-icon">${icon}</div>
-        <div class="f-macro-value">${value}${unit}</div>
-        <div class="f-macro-label">${label}</div>
-      </div>
-    `;
-
-    showModal(`
-      <h3>Détail du produit <button class="modal-close" onclick="closeModal()">✕</button></h3>
-      <div class="f-detail">
-        ${img}
-        <div class="f-detail-title">${food.name} ${nutriscoreBadge(food.nutriscore)}</div>
-        ${food.brands ? `<div class="f-detail-brand">${food.brands}${novaLabel}</div>` : `<div class="f-detail-brand">${novaLabel}</div>`}
-        ${food.quantity ? `<div class="f-detail-qty">Conditionnement : ${food.quantity}</div>` : ''}
-      </div>
-
-      <div class="section-title" style="font-size:14px;margin:14px 0 8px">Valeurs nutritionnelles (${per})</div>
-      <div class="f-macro-grid">
-        ${macroCell(agogeIcon('fire'), 'Calories', Math.round(food.calories), ' kcal')}
-        ${macroCell(agogeIcon('dumbbell'), 'Protéines', food.proteins, 'g')}
-        ${macroCell(agogeIcon('bread'), 'Glucides', food.carbs, 'g')}
-        ${macroCell(agogeIcon('seedling'), 'Lipides', food.fats, 'g')}
-        ${macroCell(agogeIcon('wheat'), 'Fibres', food.fibers || 0, 'g')}
-        ${macroCell(agogeIcon('apple'), 'Sucres', food.sugars || 0, 'g')}
-        ${macroCell(agogeIcon('bottleWater'), 'Sel', food.salt || 0, 'g')}
-      </div>
-
-      ${food.ingredients ? `
-        <div class="section-title" style="font-size:14px;margin:14px 0 8px">Ingrédients</div>
-        <p class="f-ingredients">${food.ingredients}</p>
-      ` : ''}
-
-      ${food.allergens ? `
-        <div class="f-allergens">${agogeIcon('warning')} Allergènes : ${food.allergens.replace(/\s*en:/g, '').replace(/,/g, ', ')}</div>
-      ` : ''}
-
-      <div class="section-title" style="font-size:14px;margin:16px 0 8px">Ajouter au repas</div>
-      <div class="f-add-row">
-        <div class="modal-field" style="flex:1;margin-bottom:0">
-          <label>Quantité</label>
-          <input type="number" id="food-qty" value="100" min="1" step="10">
-        </div>
-        <div class="modal-field" style="margin-bottom:0">
-          <label>Unité</label>
-          <select id="food-unit">
-            <option value="g" ${food.liquid ? '' : 'selected'}>g</option>
-            <option value="ml" ${food.liquid ? 'selected' : ''}>ml</option>
+  function editEntry(entry) {
+    editing = entry;
+    const dialog = UI.modal(entry.food_name, html`
+      <form class="stack" data-submit="entry:save">
+        <label class="field">Quantité en ${entry.unit}
+          <input type="number" name="quantity" class="input-big" min="1" max="10000" step="any" inputmode="decimal" required value="${entry.quantity}" data-input="entry:preview">
+        </label>
+        <div class="nutrition-preview" aria-live="polite">${FoodPicker.previewHtml(entry)}</div>
+        <label class="field">Repas
+          <select name="meal_type">
+            ${entry.meal_type ? '' : html`<option value="">Sans repas précisé</option>`}
+            ${FoodPicker.MEALS.map(([id, label]) => html`<option value="${id}" ${id === entry.meal_type ? html`selected` : ''}>${label}</option>`)}
           </select>
+        </label>
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-danger" data-act="entry:remove">Retirer</button>
+          <button type="submit" class="btn btn-primary">Enregistrer</button>
         </div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="NutritionPage.confirmAddFood()">${agogeIcon('check')} Ajouter</button>
-    `);
+      </form>`);
+    return dialog;
   }
 
-  async function confirmAddFood() {
-    const food = currentFood;
-    if (!food) return;
-    const qty = parseFloat(document.getElementById('food-qty').value) || 100;
-    const unit = document.getElementById('food-unit').value || (food.liquid ? 'ml' : 'g');
-    const ratio = qty / 100;
-    closeModal();
-    try {
-      await API.nutrition.addEntry({
-        date: selectedDate,
-        food_name: food.name,
-        quantity: qty,
-        unit,
-        calories: food.calories * ratio,
-        proteins: food.proteins * ratio,
-        carbs: food.carbs * ratio,
-        fats: food.fats * ratio
-      });
-      showToast(`${agogeIcon('check')} Aliment ajouté`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  // ---------- SCAN CODE-BARRES ----------
-  async function scanBarcode() {
-    if (!('BarcodeDetector' in window)) {
-      manualBarcodeModal();
-      return;
-    }
-    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'] });
-    scannerStopped = false;
-    scannerStream = null;
-
-    showModal(`
-    <h3>${agogeIcon('camera')} Scanner un code-barres <button class="modal-close" onclick="NutritionPage.stopScanner()">✕</button></h3>
-      <div class="scanner-wrap">
-        <video id="scanner-video" class="scanner-video" playsinline muted></video>
-        <div class="scanner-overlay">
-          <div class="scanner-frame"></div>
-          <p class="scanner-hint">Place le code-barres dans le cadre</p>
+  // ---------- RECETTES ----------
+  function openRecipe(recipe, meal) {
+    UI.modal(recipe.name, html`
+      ${recipe.description ? html`<p class="muted">${recipe.description}</p>` : ''}
+      <ul class="ingredients">
+        ${recipe.ingredients.map((i) => html`<li><span>${i.name}</span><span>${num(i.grams)} g</span><span>${num((i.calories_per_100g * i.grams) / 100)} kcal</span></li>`)}
+      </ul>
+      <form class="stack" data-submit="recipe:add">
+        <input type="hidden" name="id" value="${recipe.id}">
+        <label class="field">Quantité mangée en g
+          <input type="number" name="grams" class="input-big" min="1" max="10000" step="any" inputmode="decimal" required value="${recipe.serving_size_g}" data-input="recipe:preview" data-id="${recipe.id}">
+        </label>
+        <div class="nutrition-preview" aria-live="polite">${FoodPicker.previewHtml(recipe)}</div>
+        <label class="field">Repas
+          <select name="meal">${FoodPicker.MEALS.map(([id, label]) => html`<option value="${id}" ${id === (meal || FoodPicker.currentMeal()) ? html`selected` : ''}>${label}</option>`)}</select>
+        </label>
+        <div class="sheet-actions">
+          ${recipe.own ? html`<button type="button" class="btn btn-danger" data-act="recipe:remove" data-id="${recipe.id}">Supprimer</button>` : ''}
+          <button type="submit" class="btn btn-primary">Ajouter au journal</button>
         </div>
-      </div>
-      <button class="btn btn-outline btn-block" onclick="NutritionPage.manualBarcodeModal()">${agogeIcon('filePen')} Saisir le code manuellement</button>
-    `);
+      </form>`);
+  }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      if (scannerStopped) return;
-      scannerStream = stream;
-      const video = document.getElementById('scanner-video');
-      video.srcObject = stream;
-      await video.play();
-
-      const tick = async () => {
-        if (scannerStopped) return;
-        try {
-          const codes = await detector.detect(video);
-          if (codes && codes.length > 0) {
-            const code = codes[0].rawValue;
-            stopScanner();
-            loadScannedProduct(code);
-            return;
-          }
-        } catch (e) { /* pas de détection à ce frame */ }
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    } catch (e) {
-      if (!scannerStopped) {
-        stopScanner();
-        manualBarcodeModal(`${agogeIcon('camera')} Caméra indisponible — saisis le code manuellement.`);
-      }
+  function draftTotals() {
+    const totals = { calories: 0, proteins: 0, carbs: 0, fats: 0 };
+    for (const { food, grams } of draft.items) {
+      const values = FoodPicker.scale(food, grams);
+      for (const key of Object.keys(totals)) totals[key] += values[key];
     }
+    return totals;
   }
 
-  function stopScanner() {
-    scannerStopped = true;
-    if (scannerStream) {
-      scannerStream.getTracks().forEach((t) => t.stop());
-      scannerStream = null;
-    }
-    const root = document.getElementById('modal-root');
-    if (root && root.querySelector('.scanner-video')) root.innerHTML = '';
+  const draftHtml = () => html`
+    ${draft.items.length ? html`
+      <ul class="ingredients">
+        ${draft.items.map(({ food, grams }, i) => html`
+          <li><span>${food.name}</span><span>${num(grams)} ${food.liquid ? 'ml' : 'g'}</span>
+            <span>${num((food.calories * grams) / 100)} kcal</span>
+            <button type="button" class="icon-btn" data-act="recipe:drop" data-index="${i}" aria-label="Retirer ${food.name}">${icon('close')}</button></li>`)}
+      </ul>
+      <div class="nutrition-preview">${FoodPicker.previewHtml(draftTotals())}</div>`
+    : html`<p class="muted">Ajoute les ingrédients un par un, les valeurs se calculent toutes seules.</p>`}`;
+
+  function newRecipe() {
+    draft = { items: [] };
+    draft.dialog = UI.modal('Créer une recette', html`
+      <form class="stack" data-submit="recipe:save">
+        <label class="field">Nom<input type="text" name="name" required maxlength="255" placeholder="Bowl poulet riz"></label>
+        <div class="draft">${draftHtml()}</div>
+        <button type="button" class="btn btn-block" data-act="recipe:ingredient">${icon('plus')} Ajouter un ingrédient</button>
+        <button type="submit" class="btn btn-primary btn-block">Enregistrer la recette</button>
+      </form>`);
   }
 
-  async function loadScannedProduct(barcode) {
-    const b = String(barcode).trim();
-    if (!b) return;
-    showModal('<h3>Chargement du produit...</h3><div class="loading">Recherche du produit...</div>');
-    try {
-      const food = await API.getFood(b);
-      currentFood = food;
-      renderFoodModal(food);
-    } catch (e) {
-      showModal(`
-        <h3>Produit introuvable <button class="modal-close" onclick="closeModal()">✕</button></h3>
-        <p class="card-subtitle">Le produit ${b} n'existe pas dans Open Food Facts.</p>
-        <button class="btn btn-primary btn-block" onclick="NutritionPage.manualBarcodeModal()">⌨️ Réessayer manuellement</button>
-      `);
-    }
-  }
-
-  function manualBarcodeModal(msg) {
-    showModal(`
-      <h3>${agogeIcon('filePen')} Saisie du code-barres <button class="modal-close" onclick="closeModal()">✕</button></h3>
-      ${msg ? `<p class="card-subtitle" style="margin-bottom:10px">${msg}</p>` : ''}
-      <div class="modal-field">
-        <label>Code-barres du produit</label>
-        <input type="text" id="manual-barcode" inputmode="numeric" placeholder="Ex : 3017620422003" onkeydown="if(event.key==='Enter')NutritionPage.loadScannedProduct(document.getElementById('manual-barcode').value)">
-      </div>
-      <button class="btn btn-primary btn-block" onclick="NutritionPage.loadScannedProduct(document.getElementById('manual-barcode').value)">${agogeIcon('magnify')} Rechercher</button>
-    `);
-  }
-
-  async function removeEntry(id) {
-    try {
-      await API.nutrition.removeEntry(id);
-      showToast(`${agogeIcon('trash')} Aliment retiré`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
+  const redrawDraft = () => UI.setHtml(draft.dialog.querySelector('.draft'), draftHtml());
 
   // ---------- OBJECTIFS ----------
-  function goalModal() {
-    const goal = currentData?.goal || {};
-    // Affiche le formulaire d'objectifs avec un bouton pour ouvrir le calculateur
-    showModal(`
-      <h3>Objectifs nutritionnels <button class="modal-close" onclick="closeModal()">✕</button></h3>
-      <div class="modal-field">
-        <label>${agogeIcon('fire')} Calories (kcal)</label>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input type="number" id="goal-calories" value="${goal.calories || 2000}" min="0">
-          <button class="btn btn-outline" id="open-calculator">Calculateur</button>
+  async function editGoals() {
+    const goal = (state && state.goal) || {};
+    const field = (label, name, value) => html`
+      <label class="field">${label}<input type="number" name="${name}" min="0" max="20000" step="any" inputmode="decimal" required value="${value > 0 ? Math.round(value) : ''}"></label>`;
+    const dialog = UI.modal('Objectifs du jour', html`
+      <button type="button" class="btn btn-block" data-calc>${icon('sliders')} Calculer mes besoins</button>
+      <form class="stack" data-submit="goals:save">
+        ${field('Calories (kcal)', 'calories', goal.calories)}
+        <div class="field-row field-row-3">
+          ${field('Protéines (g)', 'proteins', goal.proteins)}
+          ${field('Glucides (g)', 'carbs', goal.carbs)}
+          ${field('Lipides (g)', 'fats', goal.fats)}
         </div>
-      </div>
-      <div class="modal-field">
-        <label>${agogeIcon('dumbbell')} Protéines (g)</label>
-        <input type="number" id="goal-proteins" value="${goal.proteins || 150}" min="0">
-      </div>
-      <div class="modal-field">
-        <label>${agogeIcon('bread')} Glucides (g)</label>
-        <input type="number" id="goal-carbs" value="${goal.carbs || 250}" min="0">
-      </div>
-      <div class="modal-field">
-        <label>${agogeIcon('seedling')} Lipides (g)</label>
-        <input type="number" id="goal-fats" value="${goal.fats || 70}" min="0">
-      </div>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="btn btn-primary btn-block" onclick="NutritionPage.saveGoals()">${agogeIcon('save')} Enregistrer</button>
-      </div>
-    `);
-
-    // handler: ouvrir le calculateur et pré-remplir calories sans fermer le modal
-    const calcBtn = document.getElementById('open-calculator');
-    if (calcBtn && window.CalorieCalculator) {
-      calcBtn.addEventListener('click', () => {
-        CalorieCalculator.showModal({
-          state: { weight: '', height: '', age: '' },
-          onUse: (kcal, opts) => {
-            const el = document.getElementById('goal-calories');
-            if (el) el.value = Number(kcal) || '';
-            // keep the goals modal open so user can adjust macros and save
-          }
-        });
+        <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+      </form>`);
+    dialog.querySelector('[data-calc]').addEventListener('click', () => {
+      CalorieCalculator.open((result) => {
+        for (const [key, value] of Object.entries(result)) dialog.querySelector(`[name="${key}"]`).value = value;
       });
-    }
+    });
   }
 
-  // Ouvre directement le calculateur depuis l'interface (bouton visible)
-  function openCalculator() {
-    const goal = currentData?.goal || {};
-    if (window.CalorieCalculator) {
-      CalorieCalculator.showModal({
-        state: { weight: '', height: '', age: '' },
-        onUse: async (kcal, opts) => {
-          // Save directly the calculated goals (calories + macros) instead of opening a second modal
-          try {
-            const payload = {
-              calories: Number(kcal) || goal.calories || 2000,
-              proteins: (opts && opts.macros && opts.macros.proteinsG) || goal.proteins || 150,
-              carbs: (opts && opts.macros && opts.macros.carbsG) || goal.carbs || 250,
-              fats: (opts && opts.macros && opts.macros.fatsG) || goal.fats || 70
-            };
-            await API.nutrition.setGoals(payload);
-            try { if (window.updateHeaderCalories) window.updateHeaderCalories(payload.calories); } catch (e) {}
-            closeModal();
-            showToast(`${agogeIcon('sliders')} Objectifs enregistrés`);
-            render();
-          } catch (e) {
-            showToast(`${agogeIcon('warning')} ${e.message}`);
-          }
-        }
+  on({
+    'journal:add': ({ meal }) => addFood(meal),
+    'journal:day': ({ step }) => { date = UI.addDays(date, Number(step)); return render(); },
+    'journal:date': (args, el) => { if (el.value) { date = el.value; return render(); } },
+
+    'entry:edit': ({ id }) => editEntry(state.entries.find((e) => e.id === Number(id))),
+    'entry:preview': (args, el) => {
+      const ratio = (parse(el.value) || 0) / editing.quantity;
+      const scaled = Object.fromEntries(['calories', 'proteins', 'carbs', 'fats'].map((key) => [key, editing[key] * ratio]));
+      UI.setHtml(el.closest('dialog').querySelector('.nutrition-preview'), FoodPicker.previewHtml(scaled));
+    },
+    'entry:save': async (data) => {
+      const result = await API.nutrition.updateEntry(editing.id, { quantity: parse(data.quantity), meal_type: data.meal_type || null });
+      UI.closeAllModals();
+      saved(result, 'Aliment modifié');
+      return App.refresh();
+    },
+    'entry:remove': async () => {
+      const result = await API.nutrition.removeEntry(editing.id);
+      UI.closeAllModals();
+      saved(result, `${editing.food_name} retiré`);
+      return App.refresh();
+    },
+
+    'recipe:open': ({ id }) => openRecipe(state.recipes.find((r) => r.id === Number(id))),
+    'recipe:preview': ({ id }, el) => {
+      const recipe = state.recipes.find((r) => r.id === Number(id));
+      const ratio = (parse(el.value) || 0) / recipe.serving_size_g;
+      const scaled = Object.fromEntries(['calories', 'proteins', 'carbs', 'fats'].map((key) => [key, recipe[key] * ratio]));
+      UI.setHtml(el.closest('dialog').querySelector('.nutrition-preview'), FoodPicker.previewHtml(scaled));
+    },
+    'recipe:add': async (data) => {
+      const result = await API.nutrition.addRecipe(data.id, { date, meal_type: data.meal, grams: parse(data.grams) });
+      UI.closeAllModals();
+      saved(result, 'Recette ajoutée au journal');
+      return App.refresh();
+    },
+    'recipe:remove': async ({ id }) => {
+      if (!(await UI.confirm('Supprimer la recette ?', 'Les repas déjà enregistrés dans ton journal ne changent pas.', 'Supprimer'))) return;
+      await API.nutrition.removeRecipe(id);
+      UI.closeAllModals();
+      toast('Recette supprimée');
+      return App.refresh();
+    },
+    'recipe:new': () => newRecipe(),
+    'recipe:ingredient': () => FoodPicker.open({
+      title: 'Ajouter un ingrédient',
+      action: 'Ajouter à la recette',
+      onPick: (food, grams) => {
+        draft.items.push({ food, grams });
+        while (UI.topModal() !== draft.dialog) UI.closeModal();
+        redrawDraft();
+      }
+    }),
+    'recipe:drop': ({ index }) => { draft.items.splice(Number(index), 1); redrawDraft(); },
+    'recipe:save': async (data) => {
+      if (!draft.items.length) return toast('Ajoute au moins un ingrédient', 'error');
+      await API.nutrition.createRecipe({
+        name: data.name,
+        ingredients: draft.items.map(({ food, grams }) => ({
+          name: food.name,
+          grams,
+          calories_per_100g: food.calories,
+          protein_g_100g: food.proteins,
+          carbs_g_100g: food.carbs,
+          fat_g_100g: food.fats
+        }))
       });
-    } else {
-      // fallback: open goal modal
-      goalModal();
-    }
+      UI.closeAllModals();
+      toast('Recette enregistrée');
+      return App.refresh();
+    },
+
+    'goals:edit': () => editGoals(),
+    'goals:save': async (data) => {
+      await API.nutrition.setGoals(Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value) || 0])));
+      UI.closeAllModals();
+      toast('Objectifs enregistrés');
+      return App.refresh();
+    },
+
+    'water:add': async ({ ml, date: day }) => {
+      saved(await API.nutrition.addWater({ amount_ml: Number(ml), date: day }), `${ml} ml ajoutés`);
+      return App.refresh();
+    },
+    'water:undo': async ({ id }) => { await API.nutrition.removeWater(id); return App.refresh(); },
+    'water:goal': ({ goal }) => {
+      UI.modal("Objectif d'eau", html`
+        <form class="stack" data-submit="water:save-goal">
+          <label class="field">Litres par jour
+            <input type="number" name="litres" class="input-big" min="0.5" max="10" step="any" inputmode="decimal" required value="${Number(goal) / 1000}">
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+        </form>`);
+    },
+    'water:save-goal': async (data) => {
+      await API.nutrition.setWaterGoal(Math.round(parse(data.litres) * 1000));
+      UI.closeAllModals();
+      return App.refresh();
+    },
+
+    'chart:calories': (el, { stats, goal }) => Charts.calories(el, stats.days, goal && goal.calories)
+  });
+
+  // Depuis l'accueil : ajoute au journal d'aujourd'hui
+  async function addToday() {
+    date = UI.today();
+    state = { entries: [], recipes: await API.nutrition.recipes().catch(() => []) };
+    addFood();
   }
 
-  async function saveGoals() {
-    const data = {
-      calories: parseFloat(document.getElementById('goal-calories').value) || 0,
-      proteins: parseFloat(document.getElementById('goal-proteins').value) || 0,
-      carbs: parseFloat(document.getElementById('goal-carbs').value) || 0,
-      fats: parseFloat(document.getElementById('goal-fats').value) || 0
-    };
-    try {
-      await API.nutrition.setGoals(data);
-      try { if (window.updateHeaderCalories) window.updateHeaderCalories(data.calories); } catch (e) {}
-      closeModal();
-      showToast(`${agogeIcon('sliders')} Objectifs enregistrés`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  // ---------- MODAL HELPERS ----------
-  function showModal(html) {
-    const root = document.getElementById('modal-root');
-    root.innerHTML = `<div class="modal-overlay" onclick="if(event.target===this)closeModal()">
-      <div class="modal-sheet">${html}</div>
-    </div>`;
-  }
-
-  function closeModal() {
-    // Arrête le scanner caméra s'il est actif (fonction hoistée)
-    if (scannerStream || scannerStopped === false) stopScanner();
-    document.getElementById('modal-root').innerHTML = '';
-  }
-
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    t.innerHTML = window.agogeToastMarkup(msg);
-    t.classList.remove('hidden');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add('hidden'), 2500);
-  }
-
-  // Expose closeModal globalement (utilisé par les handlers inline des modales)
-  window.closeModal = closeModal;
-
-  return {
-    render,
-    setDate,
-    search,
-    showFoodDetail,
-    confirmAddFood,
-    removeEntry,
-    scanBarcode,
-    stopScanner,
-    loadScannedProduct,
-    manualBarcodeModal,
-    goalModal,
-    saveGoals,
-    openCalculator
-  };
+  return { render, addToday };
 })();
 
 window.NutritionPage = NutritionPage;

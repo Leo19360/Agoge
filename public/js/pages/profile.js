@@ -1,194 +1,123 @@
 /* ============================================
-   AGOGE - Page Profil utilisateur
+   AGOGE - Profil
    ============================================ */
 const ProfilePage = (() => {
-  let profile = null;
+  const { html, icon, num, parse, on, toast } = UI;
 
-  function escapeHtml(value) {
-    return String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  const GOALS = { prise_masse: 'Prise de masse', seche: 'Sèche', maintien: 'Maintien', force: 'Force' };
+
+  const options = (choices, current) => Object.entries(choices)
+    .map(([id, label]) => html`<option value="${id}" ${id === (current || '') ? html`selected` : ''}>${label}</option>`);
+
+  function createdAt(value) {
+    const date = new Date(String(value || '').replace(' ', 'T'));
+    return Number.isNaN(date.getTime()) ? '' : `Membre depuis ${date.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`;
   }
 
-  function formatCreatedAt(value) {
-    if (!value) return '—';
+  function draw(profile) {
+    const name = profile.first_name || profile.name;
+    const sex = ['female', 'F', 'femme'].includes(profile.sex) ? 'female' : ['male', 'M', 'homme'].includes(profile.sex) ? 'male' : '';
+    return html`
+      <header class="profile-head">
+        <button type="button" class="avatar" data-act="profile:photo" aria-label="Changer la photo de profil">
+          ${profile.photo ? html`<img src="${profile.photo}" alt="">` : html`<span>${String(name || '?')[0].toUpperCase()}</span>`}
+          <i>${icon('camera')}</i>
+        </button>
+        <div>
+          <h1>${name}</h1>
+          <p class="muted">${[GOALS[profile.goal], createdAt(profile.created_at)].filter(Boolean).join(' · ')}</p>
+        </div>
+      </header>
+      <dl class="stats">
+        <div><dt>Poids</dt><dd><b>${num(profile.current_weight, 1)}</b> kg</dd></div>
+        <div><dt>Taille</dt><dd><b>${num(profile.height)}</b> cm</dd></div>
+        <div><dt>IMC</dt><dd><b>${num(profile.imc, 1)}</b></dd></div>
+        <div><dt>Objectif</dt><dd><b>${profile.goals && profile.goals.calories > 0 ? num(profile.goals.calories) : '–'}</b> kcal</dd></div>
+      </dl>
+      <div class="columns columns-even">
+        <section class="panel">
+          <div class="panel-head"><h2>Mes informations</h2></div>
+          <form class="stack" data-submit="profile:save">
+            <div class="field-row">
+              <label class="field">Nom ou pseudo<input type="text" name="name" required maxlength="255" value="${profile.name}"></label>
+              <label class="field">Prénom<input type="text" name="first_name" maxlength="255" value="${profile.first_name}"></label>
+            </div>
+            <div class="field-row">
+              <label class="field">Âge<input type="number" name="age" min="10" max="120" inputmode="numeric" value="${profile.age}"></label>
+              <label class="field">Taille (cm)<input type="number" name="height" min="100" max="250" inputmode="numeric" value="${profile.height}"></label>
+            </div>
+            <div class="field-row">
+              <label class="field">Sexe<select name="sex">${options({ '': 'Non précisé', male: 'Homme', female: 'Femme' }, sex)}</select></label>
+              <label class="field">Objectif<select name="goal">${options(GOALS, profile.goal)}</select></label>
+            </div>
+            <button type="submit" class="btn btn-primary">Enregistrer</button>
+          </form>
+        </section>
+        <div>
+          <section class="panel">
+            <div class="panel-head"><h2>Apparence</h2></div>
+            <div class="themes" role="radiogroup" aria-label="Thème">
+              ${ThemeManager.THEMES.map((t) => html`
+                <button type="button" class="theme" role="radio" aria-checked="${t.id === ThemeManager.getCurrent() ? 'true' : 'false'}" data-act="profile:theme" data-id="${t.id}">
+                  <span class="swatch" style="background:linear-gradient(115deg, ${t.swatch[0]} 58%, ${t.swatch[1]} 58.5%)"></span>
+                  <b>${t.label}</b><small>${t.desc}</small>
+                </button>`)}
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>Compte</h2></div>
+            <p class="muted">${profile.email}</p>
+            <button type="button" class="btn" data-act="profile:logout">${icon('logout')} Se déconnecter</button>
+          </section>
+        </div>
+      </div>`;
+  }
 
-    const raw = String(value).trim();
-    const candidates = [
-      raw,
-      raw.includes('T') ? raw : raw.replace(' ', 'T'),
-      /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw
-    ];
+  // Recadre au carré et réduit à 320 px avant l'envoi
+  async function toAvatar(file) {
+    const image = await createImageBitmap(file).catch(() => { throw new Error('Cette image ne peut pas être lue'); });
+    const side = Math.min(image.width, image.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 320;
+    canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 320, 320);
+    return canvas.toDataURL('image/jpeg', 0.86);
+  }
 
-    for (const candidate of candidates) {
-      const date = new Date(candidate);
-      if (!Number.isNaN(date.getTime())) {
-        return date.toLocaleDateString('fr-FR');
-      }
+  on({
+    'profile:save': async (data) => {
+      await API.updateProfile({ ...data, name: data.name.trim(), first_name: data.first_name.trim(), age: parse(data.age), height: parse(data.height) });
+      toast('Profil enregistré');
+      return App.refresh();
+    },
+    'profile:theme': async ({ id }, el) => {
+      ThemeManager.apply(id);
+      el.parentElement.querySelectorAll('.theme').forEach((b) => b.setAttribute('aria-checked', b === el ? 'true' : 'false'));
+      await API.updateProfile({ theme: id });
+    },
+    'profile:photo': () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.addEventListener('change', async () => {
+        try {
+          await API.updateProfile({ photo: await toAvatar(input.files[0]) });
+          toast('Photo mise à jour');
+          App.refresh();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      });
+      input.click();
+    },
+    'profile:logout': async () => {
+      if (!(await UI.confirm('Se déconnecter ?', 'Tes données restent enregistrées sur ton compte.', 'Se déconnecter', false))) return;
+      API.setToken(null);
+      await IDB.clearCache().catch(() => {});
+      window.dispatchEvent(new CustomEvent('agoge:logout'));
     }
+  });
 
-    return '—';
-  }
-
-  async function render() {
-    const container = document.getElementById('view-container');
-    container.innerHTML = '<div class="loading">Chargement...</div>';
-
-    try {
-      profile = await API.getProfile();
-      ThemeManager.init(profile);
-
-      const displayName = profile.first_name || profile.name || 'Utilisateur';
-      const initial = (displayName || 'U')[0].toUpperCase();
-
-      container.innerHTML = `
-        <div class="page-title">${agogeIcon('user')} Profil</div>
-        <div class="page-subtitle">Tes informations personnelles</div>
-
-        <div class="card" style="text-align:center;padding:24px">
-          <div class="profile-avatar">${initial}</div>
-          <div class="profile-name">${escapeHtml(displayName)}</div>
-          <div class="profile-email">${escapeHtml(profile.email || '')}</div>
-        </div>
-
-        <div class="profile-stats">
-          <div class="profile-stat">
-            <div class="ps-value">${profile.age || '—'}</div>
-            <div class="ps-label">Âge</div>
-          </div>
-          <div class="profile-stat">
-            <div class="ps-value">${profile.height || '—'}</div>
-            <div class="ps-label">Taille (cm)</div>
-          </div>
-          <div class="profile-stat">
-            <div class="ps-value">${goalLabel(profile.goal)}</div>
-            <div class="ps-label">Objectif</div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${agogeIcon('edit')} Modifier mon profil</div>
-          <div class="profile-form">
-            <label>Nom / Pseudo
-              <input type="text" id="p-name" value="${escapeHtml(profile.name || '')}" required>
-            </label>
-            <label>Prénom
-              <input type="text" id="p-first-name" value="${escapeHtml(profile.first_name || '')}">
-            </label>
-            <label>Âge
-              <input type="number" id="p-age" min="10" max="120" value="${profile.age || ''}">
-            </label>
-            <label>Taille (cm)
-              <input type="number" id="p-height" min="100" max="250" value="${profile.height || ''}">
-            </label>
-            <label>Objectif
-              <select id="p-goal">
-                <option value="prise_masse" ${profile.goal === 'prise_masse' ? 'selected' : ''}>Prise de masse</option>
-                <option value="seche" ${profile.goal === 'seche' ? 'selected' : ''}>Sèche / Perte de gras</option>
-                <option value="maintien" ${profile.goal === 'maintien' ? 'selected' : ''}>Maintien / Recomposition</option>
-                <option value="force" ${profile.goal === 'force' ? 'selected' : ''}>Force</option>
-              </select>
-            </label>
-            <button class="btn btn-primary btn-block" onclick="ProfilePage.saveProfile()">${agogeIcon('save')} Enregistrer</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">${agogeIcon('palette')} Apparence</div>
-          <p class="card-subtitle">Choisis le style qui te convient</p>
-          <div class="theme-grid">
-            ${ThemeManager.THEMES.map(t => `
-              <button class="theme-option ${ThemeManager.getCurrent() === t.id ? 'active' : ''}" data-theme-id="${t.id}" onclick="ProfilePage.setTheme('${t.id}')">
-                <span class="theme-swatch" style="background:linear-gradient(135deg, ${t.accent}, ${t.primary})"></span>
-                <span class="theme-name">${t.label}</span>
-                <span class="theme-desc">${t.desc}</span>
-              </button>`).join('')}
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">Données</div>
-          <p class="card-subtitle">Compte créé le ${formatCreatedAt(profile.created_at)}</p>
-          <button class="btn btn-danger btn-block" style="margin-top:12px" onclick="ProfilePage.logout()">${agogeIcon('logout')} Déconnexion</button>
-        </div>
-
-        <div style="height:24px"></div>
-      `;
-    } catch (e) {
-      container.innerHTML = `
-        <div class="card">
-          <div class="card-title" style="color:var(--danger)">${agogeIcon('warning')} Erreur</div>
-          <p class="card-subtitle">${e.message}</p>
-        </div>
-      `;
-    }
-  }
-
-  function goalLabel(goal) {
-    const labels = {
-      'prise_masse': `${agogeIcon('dumbbell')} Prise de masse`,
-      'seche': `${agogeIcon('fire')} Sèche`,
-      'maintien': `${agogeIcon('weightScale')} Maintien`,
-      'force': `${agogeIcon('dumbbell')} Force`
-    };
-    return labels[goal] || goal || '—';
-  }
-
-  async function setTheme(theme) {
-    try {
-      await ThemeManager.setTheme(theme);
-      updateThemeUI();
-      showToast(`${agogeIcon('palette')} Style appliqué`);
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  function updateThemeUI() {
-    document.querySelectorAll('.theme-option').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.themeId === ThemeManager.getCurrent());
-    });
-  }
-
-  async function saveProfile() {
-    const data = {
-      name: document.getElementById('p-name').value.trim(),
-      first_name: document.getElementById('p-first-name').value.trim() || null,
-      age: parseInt(document.getElementById('p-age').value) || null,
-      height: parseInt(document.getElementById('p-height').value) || null,
-      goal: document.getElementById('p-goal').value
-    };
-    if (!data.name) {
-      showToast('Le nom est requis');
-      return;
-    }
-    try {
-      await API.updateProfile(data);
-      showToast(`${agogeIcon('check')} Profil mis à jour`);
-      render();
-    } catch (e) {
-      showToast(`${agogeIcon('warning')} ${e.message}`);
-    }
-  }
-
-  function logout() {
-    if (!confirm('Se déconnecter ?')) return;
-    API.setToken(null);
-    window.dispatchEvent(new CustomEvent('agoge:logout'));
-  }
-
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    t.innerHTML = window.agogeToastMarkup(msg);
-    t.classList.remove('hidden');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add('hidden'), 2500);
-  }
-
-  return { render, saveProfile, setTheme, logout };
+  return { render: () => UI.view('profil', () => API.profile(), draw) };
 })();
 
 window.ProfilePage = ProfilePage;
