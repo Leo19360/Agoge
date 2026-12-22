@@ -1,7 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { authMiddleware } = require('./auth');
-const { mergeNutritionResults, loadReferenceFoods, buildSearchTerms, httpsImage, toGenericFoodRow, toLocalFood } = require('../foodSearch');
+const { mergeNutritionResults, loadReferenceFoods, buildSearchTerms, requiredTerms, httpsImage, toGenericFoodRow, toLocalFood } = require('../foodSearch');
 const openFoodFacts = require('../openFoodFacts');
 const { calculateRecipeTotals, resolveRecipeIngredients } = require('../recipeEngine');
 
@@ -296,7 +296,7 @@ async function genericFoodRows() {
 }
 
 async function searchImportedFoods(query, limit) {
-  const terms = buildSearchTerms(query);
+  const terms = requiredTerms(buildSearchTerms(query));
   if (!terms.length) return [];
   const clause = terms.map(() => '(product_name LIKE ? OR generic_name LIKE ? OR brands LIKE ?)').join(' AND ');
   const params = terms.flatMap((term) => Array(3).fill(`%${db.escapeLikeTerm(term)}%`));
@@ -322,7 +322,7 @@ router.get('/search', async (req, res) => {
     const [genericRows, localFoods, remoteFoods] = await Promise.all([
       genericFoodRows(),
       quick ? [] : searchImportedFoods(query, limit),
-      quick ? [] : openFoodFacts.searchProducts(query, limit).catch((e) => {
+      quick ? [] : openFoodFacts.searchProducts(query).catch((e) => {
         console.warn('Open Food Facts indisponible :', e.message);
         remote = 'unavailable';
         return [];

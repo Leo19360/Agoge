@@ -27,8 +27,9 @@ function singular(word) {
 
 const STOP_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'au', 'aux', 'et', 'un', 'une', 'a', 'l', 'd', 'en']);
 
+// "1,5 %" et "1.5%" donnent le même mot, "1_5%"
 function tokenize(value) {
-  return normalizeText(value).split(/[^a-z0-9%]+/).filter(Boolean).map(singular);
+  return normalizeText(value).replace(/(\d)[.,](?=\d)/g, '$1_').replace(/(\d)\s+%/g, '$1%').split(/[^a-z0-9%_]+/).filter(Boolean).map(singular);
 }
 
 function buildSearchTerms(query) {
@@ -37,13 +38,21 @@ function buildSearchTerms(query) {
   return useful.length ? useful : words;
 }
 
-// Tous les mots cherchés doivent être présents ; -1 = hors sujet.
+// "lait 1,5%" : le taux est rarement dans le nom du produit. Il aide au classement, sans être obligatoire.
+const isRate = (term) => /^\d+(_\d+)?%$|^\d+_\d+$/.test(term);
+function requiredTerms(terms) {
+  const words = terms.filter((term) => !isRate(term));
+  return words.length ? words : terms;
+}
+
+// Tous les mots cherchés doivent être présents, sauf un taux ; -1 = hors sujet.
 function scoreFood(name, terms, extra = '') {
   const nameWords = tokenize(name);
   const extraWords = tokenize(extra);
   if (!nameWords.length) return -1;
   if (!terms.length) return 0;
 
+  const required = requiredTerms(terms);
   let score = 0;
   for (const term of terms) {
     const position = nameWords.indexOf(term);
@@ -52,7 +61,7 @@ function scoreFood(name, terms, extra = '') {
     else if (nameWords.some((word) => word.startsWith(term))) score += 15;
     else if (extraWords.includes(term)) score += 12;
     else if (extraWords.some((word) => word.startsWith(term))) score += 6;
-    else return -1;
+    else if (required.includes(term)) return -1;
   }
   if (nameWords.join(' ') === terms.join(' ')) score += 100;
   return score - Math.min(nameWords.length, 10);
@@ -162,10 +171,28 @@ function toLocalFood(row) {
   };
 }
 
+// "Huile d\'olive" : des barres obliques traînent dans certaines fiches
+const cleanText = (value) => String(value || '').replace(/\\+(?=['"])/g, '').trim();
+
+// Des calories sans rapport avec les macros : la fiche contient une erreur de saisie.
+// Sans protéines ni lipides, l'écart peut venir de l'alcool ou des édulcorants.
+function isCoherent({ calories, proteins, carbs, fats, fibers }) {
+  if (proteins + fats < 1) return true;
+  const label = proteins * 4 + carbs * 4 + fats * 9 + (fibers || 0) * 2;
+  return Math.abs(label - calories) <= Math.max(40, calories * 0.25);
+}
+
+// "Ferrero, Nutella" dans une fiche ; ["xx:ferrero", "xx:nutella"] dans la recherche
+function brandNames(value) {
+  if (!Array.isArray(value)) return cleanText(value);
+  const names = value.map((tag) => cleanText(tag).replace(/^[a-z]{2}:/, '').trim()).filter(Boolean);
+  return [...new Set(names.map((name) => name.charAt(0).toUpperCase() + name.slice(1)))].join(', ');
+}
+
 // Renvoie null si le produit n'a pas de nom ou pas de valeurs nutritionnelles exploitables.
 function toOffFood(product) {
   const p = product || {};
-  const name = String(p.product_name_fr || p.product_name || p.generic_name || '').trim();
+  const name = cleanText(p.product_name_fr || p.product_name || p.generic_name);
   const n = p.nutriments || {};
   const calories = kcalFromNutriments(n);
   if (!name || !p.code || calories === null) return null;
@@ -174,7 +201,7 @@ function toOffFood(product) {
     source: 'off',
     ref: String(p.code),
     name,
-    brands: p.brands || '',
+    brands: brandNames(p.brands),
     quantity: p.quantity || '',
     image: httpsImage(p.image_front_small_url || p.image_front_url),
     liquid: isLiquid(p.quantity),
@@ -188,13 +215,23 @@ function toOffFood(product) {
     salt: num(n.salt_100g),
     nutriscore: /^[a-e]$/i.test(p.nutriscore_grade || '') ? p.nutriscore_grade.toLowerCase() : '',
     nova: p.nova_group || null,
-    ingredients: p.ingredients_text_fr || '',
-    allergens: allergenNames(p.allergens_tags),
+    ingredients: cleanText(p.ingredients_text_fr),
+    allergens: allergenNames(p.allergens_tags || p.allergens),
     sourceLabel: 'Open Food Facts'
   };
 }
 
 const SOURCE_PRIORITY = { generic: 2, local: 1, off: 0 };
+
+// Le même produit en plusieurs tailles : même nom, une marque en commun, valeurs presque égales
+function isSameProduct(a, b) {
+  if (a.source !== 'off' || b.source !== 'off' || normalizeText(a.name) !== normalizeText(b.name)) return false;
+  const brands = (food) => normalizeText(food.brands).split(',').map((brand) => brand.trim()).filter(Boolean);
+  const [first, second] = [brands(a), brands(b)];
+  if (first.length && second.length && !first.some((brand) => second.includes(brand))) return false;
+  return Math.abs(a.calories - b.calories) <= Math.max(5, a.calories * 0.03)
+    && ['proteins', 'carbs', 'fats'].every((macro) => Math.abs(a[macro] - b[macro]) <= 2);
+}
 
 // Fusionne des aliments déjà normalisés : pertinence d'abord, puis aliments bruts,
 // produits importés, produits en ligne. Un même code-barres n'apparaît qu'une fois.
@@ -216,8 +253,9 @@ function mergeNutritionResults({ query, genericFoods = [], localFoods = [], remo
   return merged
     .sort((a, b) => (b.relevance - a.relevance)
       || (SOURCE_PRIORITY[b.food.source] - SOURCE_PRIORITY[a.food.source]))
-    .slice(0, limit)
-    .map(({ food }) => food);
+    .map(({ food }) => food)
+    .reduce((kept, food) => (kept.some((other) => isSameProduct(other, food)) ? kept : [...kept, food]), [])
+    .slice(0, limit);
 }
 
 let referenceFoods = null;
@@ -234,6 +272,8 @@ module.exports = {
   loadReferenceFoods,
   normalizeText,
   buildSearchTerms,
+  requiredTerms,
+  isCoherent,
   scoreFood,
   kcalFromNutriments,
   httpsImage,
