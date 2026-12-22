@@ -14,8 +14,9 @@ const Reminders = (() => {
   function obstacle() {
     if (!window.isSecureContext) return 'Les rappels demandent que le site soit ouvert en https.';
     if (!('PushManager' in window) || !('Notification' in window) || !('serviceWorker' in navigator)) {
-      return /iPhone|iPad/.test(navigator.userAgent)
-        ? "Sur iPhone, ajoute d'abord Agoge à l'écran d'accueil : bouton Partager de Safari, puis « Sur l'écran d'accueil ». Ouvre-le ensuite depuis son icône et reviens ici."
+      const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // iPad se présente comme un Mac
+      return apple
+        ? "Sur iPhone et iPad, ajoute d'abord Agoge à l'écran d'accueil : bouton Partager de Safari, puis « Sur l'écran d'accueil ». Ouvre-le ensuite depuis son icône et reviens ici."
         : 'Ce navigateur ne sait pas recevoir de rappel.';
     }
     if (Notification.permission === 'denied') return 'Les notifications sont bloquées pour ce site. Autorise-les dans les réglages du navigateur, puis reviens ici.';
