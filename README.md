@@ -60,6 +60,10 @@ npm run restore -- backups/agoge-2026-12-22.sql.gz
 
 La première commande fait une copie tout de suite, jamais effacée automatiquement. La seconde remplace le contenu de la base ; arrête le site avant de la lancer. L'état d'avant est gardé dans un fichier `agoge-avant-restauration-…`. Les produits importés dans la table `aliments` ne font pas partie des copies.
 
+## Importer ses séances
+
+Sur la page Séances, « Importer » lit un programme copié depuis des notes, un message ou un tableau, par exemple `Développé couché 4x10 80kg repos 2min`. Un aperçu montre ce qui a été compris et ce qui n'est pas repris, puis chaque jour devient un programme. La lecture se fait dans l'appareil (`public/js/components/programParser.js`) : le texte n'est envoyé nulle part, seuls les programmes créés le sont. Si une écriture est mal lue, ajoute-la à `tests/program-parser.test.js`.
+
 ## Les aliments
 
 Toutes les pages utilisent la même recherche et la même forme d'aliment, avec des valeurs pour 100 g ou 100 ml.
