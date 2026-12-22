@@ -13,6 +13,8 @@ const SessionsPage = (() => {
   let progress = [];    // progression par exercice, depuis les séances terminées
   let library = null;   // exercices proposés à la création
   let editingId = null; // programme en cours de modification
+  let notes = '';       // texte à importer, gardé si la fenêtre est fermée par erreur
+  let imported = [];    // programmes lus dans ce texte, pas encore créés
 
   const percent = (done, total) => (total ? Math.round((done / total) * 100) : 0);
   const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -26,6 +28,7 @@ const SessionsPage = (() => {
         <h1>Séances</h1>
         <div class="page-actions">
           ${history.length ? html`<a class="btn" href="#/progression">${icon('chart')} Progression</a>` : ''}
+          <button type="button" class="btn" data-act="import:open">Importer</button>
           <button type="button" class="btn btn-primary" data-act="program:new">${icon('plus')} Programme</button>
         </div>
       </header>
@@ -51,6 +54,8 @@ const SessionsPage = (() => {
           <h2>Aucun programme</h2>
           <p>Un programme se crée une fois et se réutilise à chaque séance.</p>
           <button type="button" class="btn btn-primary" data-act="program:new">Créer mon premier programme</button>
+          <p>Tu as déjà tes séances dans tes notes ?</p>
+          <button type="button" class="btn" data-act="import:open">Importer mes notes</button>
         </div>`}
       ${history.length ? html`
         <section class="panel">
@@ -87,6 +92,9 @@ const SessionsPage = (() => {
     return [...groups];
   }
 
+  // "8-10 reps", mais "max" ou "10 par jambe"
+  const repsLabel = (reps) => (/\d$/.test(reps) ? `${reps} reps` : reps);
+
   // "2× 6-8 reps + 1× 12 reps"
   function targetText(sets) {
     const parts = [];
@@ -96,7 +104,7 @@ const SessionsPage = (() => {
       if (last && last.reps === set.target_reps) last.count++;
       else parts.push({ reps: set.target_reps, count: 1 });
     }
-    return parts.map((p) => `${p.count}× ${p.reps} reps`).join(' + ') || `${sets.length} séries`;
+    return parts.map((p) => `${p.count}× ${repsLabel(p.reps)}`).join(' + ') || `${sets.length} séries`;
   }
 
   const isDone = (set) => Number(set.done) === 1 || set.reps > 0;
@@ -310,7 +318,7 @@ const SessionsPage = (() => {
           </label>
         </div>
         ${set.target_reps || before ? html`<p class="muted">${[
-          set.target_reps && `Objectif : ${set.target_reps} reps${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}`,
+          set.target_reps && `Objectif : ${repsLabel(set.target_reps)}${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}`,
           before && `Dernière fois : ${load(before)}`
         ].filter(Boolean).join('. ')}.</p>` : ''}
         <button type="submit" class="btn btn-primary btn-block">Valider et lancer le repos</button>
@@ -396,6 +404,83 @@ const SessionsPage = (() => {
       </form>`, { wide: true });
   }
 
+  // ---------- IMPORT DEPUIS DES NOTES ----------
+  const NOTES_EXAMPLE = `Lundi : pecs et triceps
+Développé couché 4x10 80kg repos 2min
+Dips 3x12
+
+Jeudi : jambes
+Squat 5x5 à 100 kg
+Presse : 3 séries de 12`;
+
+  // "4 × 8-10 reps à 80 kg", "12, 10, 8 reps à 30 kg", "2 × 6-8 reps, puis 1 × 10-12 reps"
+  function describeSets(sets) {
+    const load = (weight) => (weight > 0 ? ` à ${num(weight, 2)} kg` : '');
+    const groups = [];
+    for (const { target_reps: reps, target_weight: weight } of sets) {
+      const last = groups[groups.length - 1];
+      if (last && last.reps === reps && last.weight === weight) last.count++;
+      else groups.push({ reps, weight, count: 1 });
+    }
+    const [first] = groups;
+    const single = groups.length > 1 && groups.every((group) => group.count === 1);
+    if (single && groups.every((group) => group.reps && group.weight === first.weight)) {
+      return repsLabel(sets.map((set) => set.target_reps).join(', ')) + load(first.weight);
+    }
+    return groups.map(({ reps, weight, count }) => {
+      const times = single ? '' : `${count} × `;
+      return (reps ? times + repsLabel(reps) : `${count} série${count > 1 ? 's' : ''}`) + load(weight);
+    }).join(', puis ');
+  }
+
+  const importPreview = (ignored) => html`
+    ${imported.map((program) => html`
+      <section>
+        <h3>${program.name}</h3>
+        <ul class="rows">
+          ${program.exercises.map((ex) => html`
+            <li class="import-row">
+              <span class="row-title">${ex.name}</span>
+              <span>${describeSets(ex.sets)}</span>
+              <span class="muted">${ex.muscle_group || 'Muscle non reconnu'}, repos ${clock(ex.rest_seconds)}</span>
+            </li>`)}
+        </ul>
+      </section>`)}
+    ${ignored.length ? html`
+      <section>
+        <h3>Pas repris</h3>
+        <ul class="import-ignored">${ignored.map((text) => html`<li>${text}</li>`)}</ul>
+      </section>` : ''}
+    ${notes.trim() && !imported.length ? html`<p class="muted">Aucun exercice reconnu. Écris un exercice par ligne, par exemple « Squat 4x8 100kg ».</p>` : ''}`;
+
+  function readNotes(form) {
+    notes = form.elements.notes.value;
+    const { sessions, ignored } = ProgramParser.parse(notes, library || []);
+    imported = sessions;
+    drawImport(form, ignored);
+  }
+
+  function drawImport(form, ignored = []) {
+    UI.setHtml(form.querySelector('.import-preview'), importPreview(ignored));
+    const button = form.querySelector('[type="submit"]');
+    button.hidden = !imported.length;
+    button.textContent = imported.length > 1 ? `Créer ces ${imported.length} programmes` : 'Créer ce programme';
+  }
+
+  async function openImport() {
+    library = library || await API.sessions.library().catch(() => null);
+    const dialog = UI.modal('Importer mes notes', html`
+      <form class="stack" data-submit="import:save">
+        <label class="field">Tes séances, comme tu les as écrites
+          <textarea name="notes" rows="9" maxlength="20000" placeholder="${NOTES_EXAMPLE}" data-input="import:read">${notes}</textarea>
+          <span class="hint">Un exercice par ligne. Tu peux coller plusieurs jours d'un coup. Si un détail est faux dans l'aperçu, corrige le texte.</span>
+        </label>
+        <div class="import-preview"></div>
+        <button type="submit" class="btn btn-primary btn-block" hidden></button>
+      </form>`, { wide: true });
+    readNotes(dialog.querySelector('form'));
+  }
+
   const append = (parent, content) => {
     const holder = document.createElement(parent.tagName);
     UI.setHtml(holder, content);
@@ -416,6 +501,28 @@ const SessionsPage = (() => {
   }
 
   on({
+    'import:open': () => openImport(),
+    'import:read': (args, el) => readNotes(el.form),
+    'import:save': async (data, form) => {
+      const total = imported.length;
+      let last = null;
+      // Du dernier au premier, car la liste montre d'abord le plus récent. Chaque programme créé quitte
+      // `imported` : après une coupure, un nouvel essai reprend au bon endroit.
+      while (imported.length) {
+        try {
+          last = await API.sessions.create(imported[imported.length - 1]);
+        } catch (e) {
+          drawImport(form);
+          if (last) App.refresh();
+          throw new Error(total > imported.length ? `${e.message}. Il reste ${imported.length} programme${imported.length > 1 ? 's' : ''} à créer.` : e.message);
+        }
+        imported.pop();
+      }
+      notes = '';
+      UI.closeAllModals();
+      toast(total > 1 ? `${total} programmes créés` : 'Programme créé');
+      return total > 1 ? App.refresh() : App.navigate(`seances/${last.id}`);
+    },
     'program:new': () => editProgram(null),
     'program:edit': ({ id }) => editProgram(id),
     'program:save': async (data, form) => {
@@ -530,6 +637,9 @@ const SessionsPage = (() => {
       box.querySelector('[data-field="rest"]').value = known.rest_seconds || 90;
     }
   });
+
+  // Le compte suivant sur cet appareil ne doit rien retrouver du précédent
+  window.addEventListener('agoge:logout', () => { notes = ''; imported = []; library = null; session = null; progress = []; });
 
   return { render, open, renderProgress, stopRest };
 })();

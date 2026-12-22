@@ -84,7 +84,7 @@ body {
 ul, ol { list-style: none; }
 img, svg { display: block; }
 a { color: inherit; text-decoration: none; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 b, strong { font-weight: 700; }
 
@@ -297,6 +297,11 @@ h3 { font-size: 19px; letter-spacing: .02em; }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
 
 * + .plain-rows { margin-top: 14px; }
+
+.import-preview { display: grid; gap: 20px; }
+.import-preview:empty { display: none; }
+.import-row { display: grid; gap: 1px; padding: 10px 0; }
+.import-ignored { margin-top: 6px; color: var(--dim); font-size: 15px; overflow-wrap: anywhere; }
 .plain-rows li { display: flex; align-items: center; gap: 12px; min-height: 46px; border-top: 1px solid var(--line); }
 .plain-rows li > :first-child { flex: 1; }
 .plain-rows .muted { font-size: 14.5px; }
@@ -323,7 +328,7 @@ h3 { font-size: 19px; letter-spacing: .02em; }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .field-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-input:not([type="hidden"]), select {
+input:not([type="hidden"]), select, textarea {
   width: 100%;
   min-height: 48px;
   padding: 10px 13px;
@@ -333,8 +338,9 @@ input:not([type="hidden"]), select {
   font-weight: 500;
   font-size: 16px;
 }
-input::placeholder { color: var(--dim); opacity: .75; }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+textarea { resize: vertical; line-height: 1.45; }
+input::placeholder, textarea::placeholder { color: var(--dim); opacity: .75; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-appearance: none; }
 input.input-big { min-height: 62px; font-family: var(--display); font-size: 34px; font-weight: 700; }
