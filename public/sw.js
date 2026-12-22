@@ -1,6 +1,6 @@
 /* AGOGE - Service worker : l'application s'ouvre même sans réseau.
    Les données de l'API ne passent pas ici, elles sont gérées par js/api.js. */
-const CACHE_NAME = 'agoge-v13';
+const CACHE_NAME = 'agoge-v14';
 const ASSETS = [
   '/',
   '/manifest.json',
@@ -53,6 +53,14 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Cloudflare dit au navigateur de garder chaque fichier 4 heures. On demande donc au serveur si le fichier a changé
+// (« no-cache »), et on retire ce délai de la réponse. Sinon, une mise à jour mélange la nouvelle page et d'anciens scripts.
+function fresh(response) {
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'no-cache');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 // Réseau d'abord pour toujours servir la dernière version, copie locale en secours
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -63,9 +71,10 @@ self.addEventListener('fetch', (event) => {
     const cache = await caches.open(CACHE_NAME);
     const key = request.mode === 'navigate' ? '/' : request;
     try {
-      const response = await fetch(request);
-      if (response.ok) cache.put(key, response.clone());
-      return response;
+      const response = await fetch(request, { cache: 'no-cache' });
+      if (!response.ok) return response;
+      cache.put(key, response.clone());
+      return fresh(response);
     } catch (e) {
       return (await cache.match(key)) || Response.error();
     }
