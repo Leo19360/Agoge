@@ -5,6 +5,7 @@ const db = require('../db');
 const { body, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const { getEnv, isProduction } = require('../config');
+const validators = require('../validators');
 
 const router = express.Router();
 
@@ -14,22 +15,21 @@ const router = express.Router();
 let JWT_SECRET;
 function getSecret() {
   if (!JWT_SECRET) {
-    JWT_SECRET = getEnv('JWT_SECRET', { defaultValue: '' }) || getEnv('SESSION_SECRET', { defaultValue: '' }) || '';
-    if (isProduction && !JWT_SECRET) {
-      // In production we must not run with an empty secret
-      throw new Error('JWT_SECRET is required in production');
-    }
-    if (!process.env.JWT_SECRET && !process.env.SESSION_SECRET && !JWT_SECRET) {
-      console.warn('⚠️ JWT_SECRET absent, utilisation d\'un fallback local (vide) — change en production.');
+    JWT_SECRET = getEnv('JWT_SECRET') || getEnv('SESSION_SECRET');
+    if (!JWT_SECRET) {
+      if (isProduction) throw new Error('JWT_SECRET is required in production');
+      console.warn('⚠️ JWT_SECRET absent : secret de développement utilisé, à définir avant la mise en ligne.');
+      JWT_SECRET = 'agoge-development-secret';
     }
   }
-  return JWT_SECRET || 'agoge-development-secret';
+  return JWT_SECRET;
 }
 
 // Rate limiter pour routes sensibles (inscription / connexion)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 6, // limit each IP to 6 requests per windowMs
+  max: 10, // 10 échecs par IP ; une connexion réussie ne compte pas
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Trop de tentatives, réessaie plus tard' }
@@ -72,11 +72,11 @@ router.post('/register', authLimiter, [
   body('email').isEmail().normalizeEmail(),
   body('password').isLength({ min: 8 }),
   body('name').trim().notEmpty().isLength({ max: 255 }),
-  body('age').optional().isInt({ min: 10, max: 120 }),
-  body('height').optional().isInt({ min: 100, max: 250 })
+  body('age').optional({ values: 'falsy' }).isInt({ min: 10, max: 120 }),
+  body('height').optional({ values: 'falsy' }).isInt({ min: 100, max: 250 })
 ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password, password_confirm, name, first_name, birth_date, sex, age, height, weight, goal } = req.body;
   const normalizedPassword = String(password || '').trim();
   const confirmedPassword = String(password_confirm === undefined ? password : password_confirm || '').trim();
@@ -131,7 +131,7 @@ router.post('/login', authLimiter, [
   body('password').notEmpty()
 ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password } = req.body;
 
   // Le rate limiter `authLimiter` est appliqué en tant que middleware sur la route.
@@ -169,7 +169,7 @@ function authMiddleware(req, res, next) {
 // Calcule l'IMC depuis la taille et le dernier poids
 async function computeImc(userId, user) {
   if (!user.height) return null;
-  const lastWeight = await db.get('SELECT weight FROM weight_entries WHERE user_id = ? ORDER BY date DESC LIMIT 1', userId);
+  const lastWeight = await db.get('SELECT weight FROM weight_entries WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 1', userId);
   const w = lastWeight ? Number(lastWeight.weight) : null;
   if (!w) return null;
   const hM = Number(user.height) / 100;
@@ -196,7 +196,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
     if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
     const imc = await computeImc(req.userId, user);
-    const lastWeight = await db.get('SELECT * FROM weight_entries WHERE user_id = ? ORDER BY date DESC LIMIT 1', req.userId);
+    const lastWeight = await db.get('SELECT * FROM weight_entries WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 1', req.userId);
     const goals = await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId);
     const profile = cleanUser(user);
     if (user.photo_data) {

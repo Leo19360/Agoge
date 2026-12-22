@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const db = require('../db');
+const validators = require('../validators');
 const { authMiddleware } = require('./auth');
 
 const { body, param, validationResult } = require('express-validator');
@@ -12,7 +13,8 @@ router.use(authMiddleware);
 // Compatible Netlify (système de fichiers éphémère) et local (Laragon).
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 }
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(file.mimetype))
 });
 
 // --- POIDS ---
@@ -31,7 +33,7 @@ router.get('/weight', async (req, res) => {
 
 router.post('/weight', [ body('weight').isFloat({ min: 1, max: 500 }), body('date').optional().isISO8601() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { date, weight } = req.body;
   const safeWeight = Number(weight);
   try {
@@ -50,7 +52,7 @@ router.post('/weight', [ body('weight').isFloat({ min: 1, max: 500 }), body('dat
 
 router.delete('/weight/:id', [ param('id').isInt() ], async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   try {
     const entry = await db.get('SELECT * FROM weight_entries WHERE id = ? AND user_id = ?', req.params.id, req.userId);
     if (!entry) return res.status(404).json({ error: 'Entrée introuvable' });
@@ -71,24 +73,15 @@ router.get('/measurements', async (req, res) => {
   }
 });
 
-router.post('/measurements', [
-  body('date').optional().isISO8601(),
-  body('waist').optional().isFloat({ min: 0, max: 500 }),
-  body('chest').optional().isFloat({ min: 0, max: 500 }),
-  body('arms').optional().isFloat({ min: 0, max: 500 }),
-  body('thighs').optional().isFloat({ min: 0, max: 500 }),
-  body('hips').optional().isFloat({ min: 0, max: 500 }),
-  body('shoulders').optional().isFloat({ min: 0, max: 500 }),
-  body('notes').optional().isString().isLength({ max: 1000 })
-], async (req, res) => {
+router.post('/measurements', validators.measurementBody, async (req, res) => {
   const errors = validationResult(req);
-  if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { date, waist, chest, arms, thighs, hips, shoulders, notes } = req.body;
   try {
     const d = db.normalizeDate(date) || new Date().toISOString().slice(0, 10);
     const info = await db.run(
       'INSERT INTO body_measurements (user_id, date, waist, chest, arms, thighs, hips, shoulders, notes) VALUES (?,?,?,?,?,?,?,?,?)',
-      req.userId, d, Number.isFinite(Number(waist)) ? Number(waist) : null, Number.isFinite(Number(chest)) ? Number(chest) : null, Number.isFinite(Number(arms)) ? Number(arms) : null, Number.isFinite(Number(thighs)) ? Number(thighs) : null, Number.isFinite(Number(hips)) ? Number(hips) : null, Number.isFinite(Number(shoulders)) ? Number(shoulders) : null, db.sanitizeText(notes, { maxLength: 1000 }) || null
+      req.userId, d, ...[waist, chest, arms, thighs, hips, shoulders].map((v) => (v ? Number(v) : null)), db.sanitizeText(notes, { maxLength: 1000 }) || null
     );
     res.status(201).json(await db.get('SELECT * FROM body_measurements WHERE id = ?', info.lastInsertRowid));
   } catch (e) {
@@ -133,9 +126,9 @@ router.get('/photos', async (req, res) => {
 });
 
 router.post('/photos', upload.single('photo'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Photo requise' });
+  if (!req.file) return res.status(400).json({ error: 'Photo requise (JPEG, PNG, WebP ou HEIC)' });
   try {
-    const date = req.body.date || new Date().toISOString().slice(0, 10);
+    const date = db.normalizeDate(req.body.date) || new Date().toISOString().slice(0, 10);
     const info = await db.run(
       'INSERT INTO photos (user_id, date, photo_data, photo_mime) VALUES (?,?,?,?)',
       req.userId, date, req.file.buffer, req.file.mimetype || 'image/jpeg'

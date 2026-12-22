@@ -1,2 +1,23 @@
-{"id":"/","name":"Agoge - Suivi Sportif","short_name":"Agoge","description":"Application de suivi sportif pour haltérophiles : séances, nutrition, poids et physique.","start_url":"/?source=pwa","scope":"/","display":"standalone","display_override":["standalone","minimal-ui","browser"],"orientation":"portrait","background_color":"#121212","theme_color":"#121212","lang":"fr","categories":["health","fitness","lifestyle"],"icons":[{"src":"logo.png","sizes":"192x192 512x512 1024x1024","type":"image/png","purpose":"any"},{"src":"logo.png","sizes":"192x192 512x512 1024x1024","type":"image/png","purpose":"maskable"}],"shortcuts":[{"name":"Créer une séance","short_name":"Séance","description":"Créer une nouvelle séance d'entraînement","url":"/?source=pwa&route=sessions","icons":[{"src":"logo.png","sizes":"192x192 512x512","type":"image/png"}]},{"name":"Alimentation","short_name":"Nutrition","description":"Enregistrer un repas","url":"/?source=pwa&route=nutrition","icons":[{"src":"logo.png","sizes":"192x192 512x512","type":"image/png"}]}]}
-
+{
+  "id": "/",
+  "name": "Agoge",
+  "short_name": "Agoge",
+  "description": "Suivi sportif : séances, alimentation, poids et physique.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0b0c",
+  "theme_color": "#0b0b0c",
+  "lang": "fr",
+  "categories": ["health", "fitness", "lifestyle"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Séances", "url": "/?source=pwa&route=seances", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Alimentation", "url": "/?source=pwa&route=alimentation", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

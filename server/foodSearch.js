@@ -1,116 +1,232 @@
+/* ============================================
+   AGOGE - Référentiel d'aliments
+   Un seul format d'aliment pour toutes les sources :
+   - generic : table de référence (data/generic_foods_seed.json)
+   - local   : produits importés dans la table `aliments`
+   - off     : Open Food Facts en direct
+   Toutes les valeurs sont données pour 100 g (ou 100 ml).
+   ============================================ */
 const path = require('path');
 const fs = require('fs');
+
+const KJ_PER_KCAL = 4.184;
 
 function normalizeText(value) {
   return String(value || '')
     .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-function buildSearchTerms(query) {
-  return normalizeText(query)
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
+// "Pâtes complètes" et "pate complete" doivent se retrouver : on retire le pluriel.
+function singular(word) {
+  return word.length > 3 ? word.replace(/[sx]$/, '') : word;
 }
 
-function scoreFood(name, terms) {
-  const normalizedName = normalizeText(name);
-  if (!normalizedName) return -1;
+const STOP_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'au', 'aux', 'et', 'un', 'une', 'a', 'l', 'd', 'en']);
+
+function tokenize(value) {
+  return normalizeText(value).split(/[^a-z0-9%]+/).filter(Boolean).map(singular);
+}
+
+function buildSearchTerms(query) {
+  const words = tokenize(query);
+  const useful = words.filter((word) => !STOP_WORDS.has(word));
+  return useful.length ? useful : words;
+}
+
+// Tous les mots cherchés doivent être présents ; -1 = hors sujet.
+function scoreFood(name, terms, extra = '') {
+  const nameWords = tokenize(name);
+  const extraWords = tokenize(extra);
+  if (!nameWords.length) return -1;
+  if (!terms.length) return 0;
+
   let score = 0;
   for (const term of terms) {
-    // exact whole-name match
-    if (normalizedName === term) score += 100;
-    // starts with (likely primary name)
-    if (normalizedName.startsWith(term)) score += 50;
-    // token match (separate word)
-    const words = normalizedName.split(/\s+/);
-    if (words.includes(term)) score += 30;
-    // anywhere includes (composition match)
-    if (normalizedName.includes(term)) score += 5;
+    const position = nameWords.indexOf(term);
+    if (position === 0) score += 50;
+    else if (position > 0) score += 30;
+    else if (nameWords.some((word) => word.startsWith(term))) score += 15;
+    else if (extraWords.includes(term)) score += 12;
+    else if (extraWords.some((word) => word.startsWith(term))) score += 6;
+    else return -1;
   }
-  return score;
+  if (nameWords.join(' ') === terms.join(' ')) score += 100;
+  return score - Math.min(nameWords.length, 10);
+}
+
+function num(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function round(value, digits = 2) {
+  return value === null ? null : Number(value.toFixed(digits));
+}
+
+function isLiquid(quantity) {
+  return /\d\s*(ml|cl|dl|l|litres?)\b/i.test(quantity || '');
+}
+
+// Open Food Facts exprime `energy_100g` en kJ : le lire comme des kcal multiplie les calories par 4.
+function kcalFromNutriments(nutriments) {
+  const n = nutriments || {};
+  const kcal = num(n['energy-kcal_100g']);
+  if (kcal !== null) return kcal;
+  const kj = num(n['energy-kj_100g']) ?? num(n.energy_100g);
+  return kj === null ? null : kj / KJ_PER_KCAL;
+}
+
+function httpsImage(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.protocol = 'https:';
+    const host = parsed.hostname;
+    const allowed = ['openfoodfacts.org', 'openfoodfacts.net'].some((d) => host === d || host.endsWith(`.${d}`));
+    return allowed ? parsed.toString() : '';
+  } catch (e) {
+    return '';
+  }
 }
 
 function toGenericFoodRow(row) {
   return {
-    id: row.id,
-    name: row.name || row.food_name || row.display_name || 'Aliment',
+    source: 'generic',
+    ref: row.name,
+    name: row.name,
+    category: row.category || '',
+    aliases: row.aliases || '',
     brands: '',
-    quantity: row.quantity || '100 g',
-    image: row.image_url || '',
-    calories: Number(row.calories_per_100g ?? row.calories ?? row.kcal_100g ?? 0) || 0,
-    proteins: Number(row.protein_g_100g ?? row.proteins_100g ?? row.protein_100g ?? 0) || 0,
-    carbs: Number(row.carbs_g_100g ?? row.carbohydrates_100g ?? row.carbs_100g ?? 0) || 0,
-    fats: Number(row.fat_g_100g ?? row.fats_100g ?? row.lipids_100g ?? 0) || 0,
-    fibers: Number(row.fiber_g_100g ?? row.fibers_100g ?? 0) || 0,
-    sugars: Number(row.sugar_g_100g ?? row.sugars_100g ?? 0) || 0,
-    salt: Number(row.salt_g_100g ?? row.salt_100g ?? 0) || 0,
-    sodium: Number(row.sodium_g_100g ?? row.sodium_100g ?? 0) || 0,
+    quantity: '',
+    image: '',
+    liquid: Boolean(row.liquid) || /ml/i.test(row.quantity || ''),
+    portions: Array.isArray(row.portions) ? row.portions : [],
+    calories: num(row.calories_per_100g) ?? 0,
+    proteins: num(row.protein_g_100g) ?? 0,
+    carbs: num(row.carbs_g_100g) ?? 0,
+    fats: num(row.fat_g_100g) ?? 0,
+    fibers: num(row.fiber_g_100g),
+    sugars: num(row.sugar_g_100g),
+    salt: num(row.salt_g_100g),
     nutriscore: '',
     nova: null,
     ingredients: '',
     allergens: '',
-    _generic: true,
-    sourceLabel: 'USDA / CIQUAL',
-    sourceName: row.source_name || 'USDA',
-    sourceUrl: row.source_url || ''
+    sourceLabel: row.source_name || 'USDA'
   };
 }
 
+// Les 14 allergènes réglementaires, tels qu'Open Food Facts les nomme
+const ALLERGENS = {
+  gluten: 'gluten', crustaceans: 'crustacés', eggs: 'œufs', fish: 'poisson', peanuts: 'arachides',
+  soybeans: 'soja', milk: 'lait', nuts: 'fruits à coque', celery: 'céleri', mustard: 'moutarde',
+  'sesame-seeds': 'sésame', 'sulphur-dioxide-and-sulphites': 'sulfites', lupin: 'lupin', molluscs: 'mollusques'
+};
+
+// ["en:milk", "en:nuts"] ou "en:milk,en:nuts" → "lait, fruits à coque"
+function allergenNames(value) {
+  const tags = Array.isArray(value) ? value : String(value || '').split(',');
+  const names = tags.map((tag) => {
+    const id = String(tag).trim().replace(/^[a-z]{2}:/, '');
+    return ALLERGENS[id.toLowerCase()] || id.replace(/-/g, ' ');
+  });
+  return [...new Set(names.filter(Boolean))].join(', ');
+}
+
+function toLocalFood(row) {
+  return {
+    source: 'local',
+    ref: String(row.code || ''),
+    name: (row.product_name || row.generic_name || '').trim(),
+    brands: row.brands || '',
+    quantity: row.quantity || '',
+    image: httpsImage(row.image_url),
+    liquid: isLiquid(row.quantity),
+    portions: [],
+    calories: num(row.energy_kcal_100g) ?? round((num(row.energy_kj_100g) ?? 0) / KJ_PER_KCAL),
+    proteins: num(row.proteins_100g) ?? 0,
+    carbs: num(row.carbohydrates_100g) ?? 0,
+    fats: num(row.fat_100g) ?? 0,
+    fibers: num(row.fiber_100g),
+    sugars: num(row.sugars_100g),
+    salt: num(row.salt_100g),
+    nutriscore: /^[a-e]$/i.test(row.nutriscore_grade || '') ? row.nutriscore_grade.toLowerCase() : '',
+    nova: row.nova_group || null,
+    ingredients: row.ingredients_text || '',
+    allergens: allergenNames(row.allergens),
+    sourceLabel: 'Open Food Facts'
+  };
+}
+
+// Renvoie null si le produit n'a pas de nom ou pas de valeurs nutritionnelles exploitables.
+function toOffFood(product) {
+  const p = product || {};
+  const name = String(p.product_name_fr || p.product_name || p.generic_name || '').trim();
+  const n = p.nutriments || {};
+  const calories = kcalFromNutriments(n);
+  if (!name || !p.code || calories === null) return null;
+  const portionGrams = num(p.serving_quantity);
+  return {
+    source: 'off',
+    ref: String(p.code),
+    name,
+    brands: p.brands || '',
+    quantity: p.quantity || '',
+    image: httpsImage(p.image_front_small_url || p.image_front_url),
+    liquid: isLiquid(p.quantity),
+    portions: portionGrams ? [{ label: 'Portion', grams: portionGrams }] : [],
+    calories: round(calories),
+    proteins: num(n.proteins_100g) ?? 0,
+    carbs: num(n.carbohydrates_100g) ?? 0,
+    fats: num(n.fat_100g) ?? 0,
+    fibers: num(n.fiber_100g),
+    sugars: num(n.sugars_100g),
+    salt: num(n.salt_100g),
+    nutriscore: /^[a-e]$/i.test(p.nutriscore_grade || '') ? p.nutriscore_grade.toLowerCase() : '',
+    nova: p.nova_group || null,
+    ingredients: p.ingredients_text_fr || '',
+    allergens: allergenNames(p.allergens_tags),
+    sourceLabel: 'Open Food Facts'
+  };
+}
+
+const SOURCE_PRIORITY = { generic: 2, local: 1, off: 0 };
+
+// Fusionne des aliments déjà normalisés : pertinence d'abord, puis aliments bruts,
+// produits importés, produits en ligne. Un même code-barres n'apparaît qu'une fois.
 function mergeNutritionResults({ query, genericFoods = [], localFoods = [], remoteFoods = [], limit = 20 }) {
   const terms = buildSearchTerms(query);
+  const seen = new Set();
   const merged = [];
 
-  for (const food of genericFoods) {
-    const candidate = toGenericFoodRow(food);
-    candidate._relevance = scoreFood(candidate.name, terms);
-    // filter out items with no meaningful nutrition values
-    if ((candidate.calories || candidate.proteins || candidate.carbs || candidate.fats) === 0) continue;
-    if (candidate._relevance > 0 || terms.length === 0) merged.push(candidate);
-  }
-
-  for (const food of localFoods) {
-    const candidate = {
-      ...food,
-      _relevance: scoreFood(food.name || '', terms)
-    };
-    if ((candidate.calories || candidate.proteins || candidate.carbs || candidate.fats) === 0) continue;
-    if (candidate._relevance > 0 || terms.length === 0) merged.push(candidate);
-  }
-
-  for (const food of remoteFoods) {
-    const candidate = {
-      ...food,
-      _relevance: scoreFood(food.name || '', terms)
-    };
-    if ((candidate.calories || candidate.proteins || candidate.carbs || candidate.fats) === 0) continue;
-    if (candidate._relevance > 0 || terms.length === 0) merged.push(candidate);
+  for (const food of [...genericFoods, ...localFoods, ...remoteFoods]) {
+    if (!food || !food.name) continue;
+    const key = food.source === 'generic' ? `generic:${food.ref}` : `code:${String(food.ref).replace(/^0+/, '')}`;
+    if (food.ref && seen.has(key)) continue;
+    const relevance = scoreFood(food.name, terms, `${food.aliases || ''} ${food.category || ''} ${food.brands || ''}`);
+    if (relevance < 0) continue;
+    seen.add(key);
+    merged.push({ food, relevance });
   }
 
   return merged
-    .sort((a, b) => {
-      // Prefer exact relevance first
-      if ((b._relevance || 0) !== (a._relevance || 0)) return (b._relevance || 0) - (a._relevance || 0);
-      // Prefer local foods (user-added) then generic, then remote
-      const aPriority = a._local ? 2 : a._generic ? 1 : 0;
-      const bPriority = b._local ? 2 : b._generic ? 1 : 0;
-      if (bPriority !== aPriority) return bPriority - aPriority;
-      // Fallback to calories as tie-breaker
-      return (b.calories || 0) - (a.calories || 0);
-    })
-    .slice(0, limit);
+    .sort((a, b) => (b.relevance - a.relevance)
+      || (SOURCE_PRIORITY[b.food.source] - SOURCE_PRIORITY[a.food.source]))
+    .slice(0, limit)
+    .map(({ food }) => food);
 }
 
+let referenceFoods = null;
 function loadReferenceFoods() {
-  const filePath = path.join(__dirname, '..', 'data', 'generic_foods_seed.json');
-  if (!fs.existsSync(filePath)) return [];
-  try {
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return Array.isArray(data) ? data : [];
-  } catch (error) {
-    return [];
+  if (!referenceFoods) {
+    const filePath = path.join(__dirname, '..', 'data', 'generic_foods_seed.json');
+    referenceFoods = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   }
+  return referenceFoods;
 }
 
 module.exports = {
@@ -119,5 +235,9 @@ module.exports = {
   normalizeText,
   buildSearchTerms,
   scoreFood,
-  toGenericFoodRow
+  kcalFromNutriments,
+  httpsImage,
+  toGenericFoodRow,
+  toLocalFood,
+  toOffFood
 };

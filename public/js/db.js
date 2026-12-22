@@ -83,10 +83,10 @@ const IDB = (() => {
     return item ? item.data : null;
   }
 
-  // Sync queue
-  async function enqueue(action, payload) {
+  // Actions faites hors ligne
+  async function enqueue(payload) {
     const key = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await put('syncQueue', { key, action, payload, time: Date.now() });
+    await put('syncQueue', { key, payload, time: Date.now() });
   }
 
   async function getQueue() {
@@ -98,26 +98,14 @@ const IDB = (() => {
     await remove('syncQueue', key);
   }
 
-  // Food cache (recent searches from OpenFoodFacts)
-  async function cacheFood(query, results) {
-    await put('foodCache', { key: query.toLowerCase(), data: results, time: Date.now() });
-  }
-
-  async function getCachedFood(query) {
-    return (await get('foodCache', query.toLowerCase()))?.data || null;
-  }
-
   return {
     cacheSet,
     cacheGet,
+    clearCache: () => clear('cache'),
     enqueue,
     getQueue,
-    removeFromQueue,
-    clearQueue: () => clear('syncQueue'),
-    cacheFood,
-    getCachedFood
+    removeFromQueue
   };
 })();
 
 window.IDB = IDB;
-

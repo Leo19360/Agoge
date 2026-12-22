@@ -46,7 +46,7 @@ router.get('/', async (req, res) => {
 router.get('/:id(\\d+)', validators.idParam('id'), async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const sessionId = db.parsePositiveInt(req.params.id, 1, 1000000);
     if (!sessionId) return res.status(400).json({ error: 'Identifiant invalide' });
     const session = await getSessionFull(sessionId, req.userId);
@@ -61,7 +61,7 @@ router.get('/:id(\\d+)', validators.idParam('id'), async (req, res) => {
 router.post('/', validators.sessionCreate, async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const { name, notes, exercises } = req.body;
     const safeName = db.sanitizeText(name, { maxLength: 255 });
     if (!safeName) return res.status(400).json({ error: 'Nom du programme requis' });
@@ -103,7 +103,7 @@ router.post('/', validators.sessionCreate, async (req, res) => {
 router.put('/:id(\\d+)', validators.sessionUpdate, async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const sessionId = db.parsePositiveInt(req.params.id, 1, 1000000);
     if (!sessionId) return res.status(400).json({ error: 'Identifiant invalide' });
     const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, req.userId);
@@ -150,7 +150,7 @@ router.put('/:id(\\d+)', validators.sessionUpdate, async (req, res) => {
 router.put('/exercises/:exId', validators.exerciseUpdate, async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const ex = await db.get(`
       SELECT e.* FROM exercises e
       JOIN sessions s ON s.id = e.session_id
@@ -184,7 +184,7 @@ router.put('/exercises/:exId', validators.exerciseUpdate, async (req, res) => {
 router.put('/sets/:setId', validators.setUpdate, async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const set = await db.get(`
       SELECT s.* FROM sets s
       JOIN exercises e ON e.id = s.exercise_id
@@ -212,7 +212,7 @@ router.put('/sets/:setId', validators.setUpdate, async (req, res) => {
 router.post('/:id(\\d+)/reset', validators.idParam('id'), async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const sessionId = db.parsePositiveInt(req.params.id, 1, 1000000);
     if (!sessionId) return res.status(400).json({ error: 'Identifiant invalide' });
     const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, req.userId);
@@ -235,7 +235,7 @@ router.post('/:id(\\d+)/reset', validators.idParam('id'), async (req, res) => {
 router.post('/:id(\\d+)/complete', validators.idParam('id'), async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const sessionId = db.parsePositiveInt(req.params.id, 1, 1000000);
     if (!sessionId) return res.status(400).json({ error: 'Identifiant invalide' });
     const session = await getSessionFull(sessionId, req.userId);
@@ -251,12 +251,12 @@ router.post('/:id(\\d+)/complete', validators.idParam('id'), async (req, res) =>
     for (const ex of session.exercises) {
       const exInfo = await db.run(
         'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done) VALUES (?,?,?,?,?,?,?)',
-        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, 1
+        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0
       );
       for (const set of ex.sets) {
         await db.run(
-          'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,?,?,?,1)',
-          exInfo.lastInsertRowid, set.set_number, set.weight, set.reps, set.target_reps, set.target_weight
+          'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,?,?,?,?)',
+          exInfo.lastInsertRowid, set.set_number, set.weight, set.reps, set.target_reps, set.target_weight, Number(set.done) ? 1 : 0
         );
       }
     }
@@ -335,7 +335,7 @@ router.post('/library', async (req, res) => {
 router.post('/:id(\\d+)/start', validators.idParam('id'), async (req, res) => {
   try {
     const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+    if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
     const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', req.params.id, req.userId);
     if (!session) return res.status(404).json({ error: 'Séance introuvable' });
     if (!session.is_template) {
@@ -401,7 +401,7 @@ router.post('/:id(\\d+)/finish', async (req, res) => {
     for (const ex of session.exercises) {
       const exInfo = await db.run(
         'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done) VALUES (?,?,?,?,?,?,?)',
-        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, 1
+        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0
       );
       for (const set of ex.sets) {
         await db.run(

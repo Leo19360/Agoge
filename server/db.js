@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const { getEnv } = require('./config');
+const { loadReferenceFoods } = require('./foodSearch');
+const { calculateRecipeTotals, resolveRecipeIngredients } = require('./recipeEngine');
 
 const DB_HOST = getEnv('DB_HOST', { defaultValue: 'localhost' });
 const DB_PORT = parseInt(getEnv('DB_PORT', { defaultValue: '3306' }), 10);
@@ -209,6 +211,9 @@ const TABLES = [
     quantity DOUBLE DEFAULT 100,
     unit VARCHAR(10) DEFAULT 'g',
     meal_type VARCHAR(20) NULL,
+    source VARCHAR(20) NULL,
+    source_ref VARCHAR(255) NULL,
+    image_url VARCHAR(500) NULL,
     calories DOUBLE DEFAULT 0,
     proteins DOUBLE DEFAULT 0,
     carbs DOUBLE DEFAULT 0,
@@ -457,6 +462,9 @@ async function migrateV3() {
     ['sessions', "total_reps INT DEFAULT 0 AFTER total_sets"],
     ['sets', "rpe VARCHAR(10) NULL AFTER reps"],
     ['food_entries', "meal_type VARCHAR(20) NULL AFTER unit"],
+    ['food_entries', "source VARCHAR(20) NULL AFTER meal_type"],
+    ['food_entries', "source_ref VARCHAR(255) NULL AFTER source"],
+    ['food_entries', "image_url VARCHAR(500) NULL AFTER source_ref"],
     ['goals', "water_goal INT DEFAULT 2500 AFTER fats"],
     ['body_measurements', "forearms DOUBLE NULL AFTER arms"],
     ['body_measurements', "calves DOUBLE NULL AFTER thighs"],
@@ -522,91 +530,84 @@ async function seedSystemUser() {
   }
 }
 
+// Anciennes entrées de référence remplacées (valeurs fausses ou doublons renommés)
+const OBSOLETE_GENERIC_FOODS = [
+  'Saumon frais', 'Escalope de dinde', 'Riz basmati cru',
+  'Monster Ultra', 'Kinder Bueno', 'Pizza Sodebo',
+  'Yaourt grec nature', 'Bacon grillé', 'Jambon cuit', 'Chocolat noir 60-69%'
+];
+
+const GENERIC_FOOD_COLUMNS = [
+  'name', 'category', 'source_name', 'source_url',
+  'calories_per_100g', 'protein_g_100g', 'carbs_g_100g', 'fat_g_100g',
+  'fiber_g_100g', 'sugar_g_100g', 'salt_g_100g', 'sodium_g_100g', 'quantity'
+];
+
 async function seedGenericFoods() {
   try {
-    const filePath = path.join(__dirname, '..', 'data', 'generic_foods_seed.json');
-    if (!fs.existsSync(filePath)) return;
-
-    const seedData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    for (const food of seedData) {
-      await getPool().query(
-        `INSERT INTO generic_foods (name, category, source_name, source_url, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g, fiber_g_100g, sugar_g_100g, salt_g_100g, sodium_g_100g, quantity)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-         ON DUPLICATE KEY UPDATE
-           category = VALUES(category),
-           source_name = VALUES(source_name),
-           source_url = VALUES(source_url),
-           calories_per_100g = VALUES(calories_per_100g),
-           protein_g_100g = VALUES(protein_g_100g),
-           carbs_g_100g = VALUES(carbs_g_100g),
-           fat_g_100g = VALUES(fat_g_100g),
-           fiber_g_100g = VALUES(fiber_g_100g),
-           sugar_g_100g = VALUES(sugar_g_100g),
-           salt_g_100g = VALUES(salt_g_100g),
-           sodium_g_100g = VALUES(sodium_g_100g),
-           quantity = VALUES(quantity)`,
-        [
-          food.name,
-          food.category || null,
-          food.source_name || 'USDA',
-          food.source_url || null,
-          food.calories_per_100g || 0,
-          food.protein_g_100g || 0,
-          food.carbs_g_100g || 0,
-          food.fat_g_100g || 0,
-          food.fiber_g_100g || 0,
-          food.sugar_g_100g || 0,
-          food.salt_g_100g || 0,
-          food.sodium_g_100g || 0,
-          food.quantity || '100 g'
-        ]
-      );
-    }
-    console.log('✅ Seed nutrition : aliments génériques USDA/CIQUAL ajoutés');
+    const rows = loadReferenceFoods().map((food) => GENERIC_FOOD_COLUMNS.map((column) => food[column] ?? null));
+    const updates = GENERIC_FOOD_COLUMNS.slice(1).map((column) => `${column} = VALUES(${column})`).join(', ');
+    await getPool().query(
+      `INSERT INTO generic_foods (${GENERIC_FOOD_COLUMNS.join(', ')}) VALUES ? ON DUPLICATE KEY UPDATE ${updates}`,
+      [rows]
+    );
+    await getPool().query('DELETE FROM generic_foods WHERE name IN (?)', [OBSOLETE_GENERIC_FOODS]);
+    console.log(`✅ Seed nutrition : ${rows.length} aliments de référence`);
   } catch (e) {
     console.warn('⚠️  Seed nutrition ignoré :', e.message);
   }
 }
 
+// Les totaux des recettes fournies sont calculés depuis leurs ingrédients,
+// eux-mêmes reliés à la table de référence : ils ne peuvent plus diverger.
 async function seedRecipes() {
   try {
-    const filePath = path.join(__dirname, '..', 'data', 'recipes_seed.json');
-    if (!fs.existsSync(filePath)) return;
-
-    const seedData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    const [systemUserRows] = await getPool().query('SELECT id FROM users WHERE email = ? LIMIT 1', ['system@agoge.local']);
-    const systemUserId = systemUserRows[0] ? Number(systemUserRows[0].id) : 1;
+    const seedData = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'recipes_seed.json'), 'utf8'));
+    const systemUser = await get('SELECT id FROM users WHERE email = ? LIMIT 1', 'system@agoge.local');
+    if (!systemUser) return;
 
     for (const recipe of seedData) {
-      const [existing] = await getPool().query('SELECT id FROM recipes WHERE user_id = ? AND name = ?', [systemUserId, recipe.name]);
+      const { resolved, unknown } = resolveRecipeIngredients(recipe.ingredients, loadReferenceFoods());
+      if (unknown.length) {
+        console.warn(`⚠️  Recette « ${recipe.name} » ignorée, ingrédients inconnus : ${unknown.join(', ')}`);
+        continue;
+      }
+      const totals = calculateRecipeTotals({ name: recipe.name, ingredients: resolved });
+      const values = [recipe.description || '', totals.serving_size_g, totals.calories, totals.proteins, totals.carbs, totals.fats];
+      const existing = await get('SELECT id FROM recipes WHERE user_id = ? AND name = ?', systemUser.id, recipe.name);
       let recipeId;
-
-      if (existing.length > 0) {
-        recipeId = existing[0].id;
-        await getPool().query(
+      if (existing) {
+        recipeId = existing.id;
+        await run(
           'UPDATE recipes SET description = ?, serving_size_g = ?, calories = ?, proteins = ?, carbs = ?, fats = ? WHERE id = ?',
-          [recipe.description || '', recipe.serving_size_g || 100, recipe.calories || 0, recipe.proteins || 0, recipe.carbs || 0, recipe.fats || 0, recipeId]
+          ...values, recipeId
         );
-        await getPool().query('DELETE FROM recipe_ingredients WHERE recipe_id = ?', [recipeId]);
+        await run('DELETE FROM recipe_ingredients WHERE recipe_id = ?', recipeId);
       } else {
-        const [insert] = await getPool().query(
-          'INSERT INTO recipes (user_id, name, description, serving_size_g, calories, proteins, carbs, fats) VALUES (?,?,?,?,?,?,?,?)',
-          [systemUserId, recipe.name, recipe.description || '', recipe.serving_size_g || 100, recipe.calories || 0, recipe.proteins || 0, recipe.carbs || 0, recipe.fats || 0]
+        const info = await run(
+          'INSERT INTO recipes (description, serving_size_g, calories, proteins, carbs, fats, user_id, name) VALUES (?,?,?,?,?,?,?,?)',
+          ...values, systemUser.id, recipe.name
         );
-        recipeId = insert.insertId;
+        recipeId = info.lastInsertRowid;
       }
-
-      for (const ingredient of recipe.ingredients || []) {
-        await getPool().query(
-          'INSERT INTO recipe_ingredients (recipe_id, name, grams, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g) VALUES (?,?,?,?,?,?,?)',
-          [recipeId, ingredient.name, ingredient.grams || 0, ingredient.calories_per_100g || 0, ingredient.protein_g_100g || 0, ingredient.carbs_g_100g || 0, ingredient.fat_g_100g || 0]
-        );
-      }
+      await insertRecipeIngredients(recipeId, resolved);
     }
-    console.log('✅ Seed nutrition : recettes pré-remplies ajoutées');
+    console.log('✅ Seed nutrition : recettes calculées depuis leurs ingrédients');
   } catch (e) {
     console.warn('⚠️  Seed recettes ignoré :', e.message);
   }
+}
+
+async function insertRecipeIngredients(recipeId, ingredients) {
+  await getPool().query(
+    'INSERT INTO recipe_ingredients (recipe_id, name, grams, calories_per_100g, protein_g_100g, carbs_g_100g, fat_g_100g) VALUES ?',
+    [ingredients.map((i) => [recipeId, i.name, i.grams, i.calories_per_100g, i.protein_g_100g, i.carbs_g_100g, i.fat_g_100g])]
+  );
+}
+
+async function close() {
+  if (pool) await pool.end();
+  pool = null;
 }
 
 // Initialise la base + les tables
@@ -630,6 +631,8 @@ module.exports = {
   run,
   pool: getPool,
   init,
+  close,
+  insertRecipeIngredients,
   sanitizeText,
   parsePositiveInt,
   normalizeDate,

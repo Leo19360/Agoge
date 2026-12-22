@@ -1,247 +1,156 @@
 /* ============================================
-   AGOGE - Page d'accueil
+   AGOGE - Accueil
    ============================================ */
 const HomePage = (() => {
-  function todayStr() {
-    return new Date().toISOString().slice(0, 10);
-  }
+  const { html, icon, num } = UI;
 
-  function fmtShortDate(d) {
-    const dt = new Date(d + 'T00:00:00');
-    return dt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-  }
-
-  function goalColor(value, goal) {
-    if (!goal || goal <= 0) return '';
-    const ratio = value / goal;
-    if (ratio < 0.9) return 'goal-under';
-    if (ratio <= 1.0) return 'goal-ok';
-    if (ratio <= 1.15) return 'goal-warning';
-    return 'goal-over';
-  }
-
-  function macroColor(value, goal) {
-    if (!goal || goal <= 0) return '';
-    const ratio = value / goal;
-    if (ratio < 0.9) return 'goal-under';
-    if (ratio <= 1.0) return 'goal-ok';
-    if (ratio <= 1.2) return 'goal-warning';
-    return 'goal-over';
-  }
-
-  function macroBar(label, value, goal, cls, unit = 'g') {
-    const pct = goal > 0 ? Math.min(100, (value / goal) * 100) : 0;
-    const colorCls = macroColor(value, goal);
-    return `
-      <div class="macro-row">
-        <div class="macro-header">
-          <span>${label}</span>
-          <span class="${colorCls}">${Math.round(value)}${unit} / ${goal ? Math.round(goal) + unit : '—'}</span>
-        </div>
-        <div class="macro-bar"><div class="macro-fill ${cls}" style="width:${pct}%"></div></div>
-      </div>
-    `;
-  }
-
-  function weightTrend(entries) {
-    if (!entries || entries.length === 0) return null;
-    const latest = entries[entries.length - 1];
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 7);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
-    const last7 = entries.filter((e) => e.date >= cutoffStr);
-    const base = last7.length > 0 ? last7[0].weight : latest.weight;
-    const diff = latest.weight - base;
-    return {
-      current: latest.weight,
-      diff,
-      diffLabel: `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}kg sur 7 j`
-    };
-  }
-
-  async function computeStreak() {
-    // Séances + poids + repas comptent pour la régularité
-    const [sessions, weights, entries] = await Promise.all([
+  async function load() {
+    const today = UI.today();
+    const [profile, sessions, weights, journal, stats, water] = await Promise.all([
+      API.profile(),
       API.sessions.list(),
       API.body.weight(),
-      API.nutrition.entries(todayStr())
+      API.nutrition.entries(today),
+      API.nutrition.stats(today).catch(() => null),
+      API.nutrition.water(today).catch(() => null)
     ]);
-    const trackedDates = new Set();
-    sessions.forEach((s) => trackedDates.add(s.date));
-    weights.forEach((w) => trackedDates.add(w.date));
-    entries.entries.forEach((e) => trackedDates.add(e.date));
-
-    let streak = 0;
-    const d = new Date();
-    // Si aujourd'hui n'a pas encore de suivi, on vérifie à partir d'hier
-    if (!trackedDates.has(todayStr())) d.setDate(d.getDate() - 1);
-    while (trackedDates.has(d.toISOString().slice(0, 10))) {
-      streak++;
-      d.setDate(d.getDate() - 1);
-    }
-    return streak;
+    return { profile, sessions, weights, journal, stats, water };
   }
 
-  async function render() {
-    const container = document.getElementById('view-container');
-    container.innerHTML = '<div class="loading">Chargement...</div>';
-
-    try {
-      const profile = await API.getProfile();
-      const sessions = await API.sessions.list();
-      const weightEntries = await API.body.weight();
-      const nutrition = await API.nutrition.entries(todayStr());
-      const streak = await computeStreak();
-      const displayName = profile.first_name || profile.name || 'Utilisateur';
-
-      // Programmes permanents + historique
-      const programs = sessions.filter((s) => Number(s.is_template) === 1);
-      const history = sessions.filter((s) => Number(s.is_template) === 0);
-      // Prochain programme : celui le moins avancé, ou le plus récent
-      const todayProgram = programs.length ? programs[0] : null;
-      const lastDone = history.length ? history[0] : null;
-
-      // Tendances poids
-      const trend = weightTrend(weightEntries);
-
-      // Macro bars
-      const totals = nutrition.totals;
-      const goal = nutrition.goal;
-
-      const macroBars = goal ? `
-        ${macroBar(`${agogeIcon('fire')} Calories`, totals.calories, goal.calories, 'macro-cal', ' kcal')}
-        ${macroBar(`${agogeIcon('dumbbell')} Protéines`, totals.proteins, goal.proteins, 'macro-prot')}
-        ${macroBar(`${agogeIcon('bread')} Glucides`, totals.carbs, goal.carbs, 'macro-carb')}
-        ${macroBar(`${agogeIcon('seedling')} Lipides`, totals.fats, goal.fats, 'macro-fat')}
-      ` : `
-        <p class="card-subtitle">Définis tes objectifs dans la page <strong>Alimentation</strong> pour voir tes macros ici.</p>
-      `;
-
-      const trendHtml = trend ? `
-        <div class="stat-card">
-          <div class="stat-label">Poids actuel</div>
-          <div class="stat-value">${trend.current.toFixed(1)} kg</div>
-          <div class="stat-detail ${trend.diff > 0.05 ? 'trend-up' : trend.diff < -0.05 ? 'trend-down' : 'trend-flat'}">
-            ${trend.diffLabel}
-          </div>
-        </div>
-      ` : `
-        <div class="stat-card">
-          <div class="stat-label">Poids</div>
-          <div class="stat-value" style="font-size:16px">Aucune donnée</div>
-          <div class="stat-detail">Ajoute ton poids dans Physique</div>
-        </div>
-      `;
-
-      const todaySessionHtml = todayProgram ? `
-        <div class="hero-card">
-          <div class="hero-title">${agogeIcon('dumbbell')} Prochain entraînement</div>
-          <div class="hero-subtitle">${todayProgram.name}</div>
-          <div class="summary-pills">
-            <span class="summary-pill">${agogeIcon('check')} ${todayProgram.done_exercises || 0}/${todayProgram.nb_exercises || 0} exercices</span>
-            <span class="summary-pill">${agogeIcon('arrowsRotate')} ${todayProgram.nb_sets || 0} séries</span>
-          </div>
-          <div class="quick-actions">
-            <button class="quick-action" onclick="App.navigate('sessions', {id:${todayProgram.id}})">
-              ${(todayProgram.done_exercises || 0) > 0 ? `${agogeIcon('play')} Reprendre` : `${agogeIcon('play')} Démarrer`}
-            </button>
-            <button class="quick-action" onclick="App.navigate('sessions')">${agogeIcon('clipboard')} Mes programmes</button>
-          </div>
-          ${lastDone ? `<div class="card-subtitle" style="margin-top:10px">Dernière séance : ${lastDone.name} — ${fmtShortDate(lastDone.date)}</div>` : ''}
-        </div>
-      ` : `
-        <div class="hero-card">
-          <div class="hero-title">Pas encore de programme</div>
-          <div class="hero-subtitle">Crée ton premier programme permanent pour démarrer une vraie routine.</div>
-          <div class="quick-actions">
-            <button class="quick-action" onclick="App.navigate('sessions')">${agogeIcon('dumbbell')} Créer un programme</button>
-            <button class="quick-action" onclick="App.navigate('nutrition')">${agogeIcon('bowlFood')} Ajouter un repas</button>
-          </div>
-        </div>
-      `;
-
-      const foodsHtml = nutrition.entries.length
-        ? nutrition.entries.slice(0, 5).map((e) => `
-            <div class="food-entry">
-              <div>
-                <div class="fe-name">${e.food_name}</div>
-                <div class="fe-macros">${Math.round(e.quantity)}${e.unit} • ${Math.round(e.calories)} kcal</div>
-              </div>
-            </div>
-          `).join('')
-        : '<p class="card-subtitle">Aucun repas enregistré aujourd\'hui.</p>';
-
-      container.innerHTML = `
-        <div class="greeting">${agogeIcon('clapping')} Bonjour, ${String(displayName).split(' ')[0]}</div>
-        <div class="greeting-sub">${new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-
-        ${todaySessionHtml}
-
-        <div class="mini-stat-grid">
-          <div class="mini-stat">
-            <div class="ms-label">Régularité</div>
-            <div class="ms-value">${streak} j</div>
-          </div>
-          <div class="mini-stat">
-            <div class="ms-label">Repas</div>
-            <div class="ms-value">${nutrition.entries.length}</div>
-          </div>
-        </div>
-
-        <div class="stat-grid">
-          ${trendHtml}
-          <div class="stat-card">
-            <div class="stat-label">Calories</div>
-            <div class="stat-value">${Math.round(totals.calories)}</div>
-            <div class="stat-detail">objectif ${goal ? Math.round(goal.calories) : '—'} kcal</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">Protéines</div>
-            <div class="stat-value">${Math.round(totals.proteins)}g</div>
-            <div class="stat-detail">objectif ${goal ? Math.round(goal.proteins) : '—'}g</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">Repas</div>
-            <div class="stat-value">${nutrition.entries.length}</div>
-            <div class="stat-detail">aliments ajoutés</div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <div class="card-title">${agogeIcon('bowlFood')} Repas du jour</div>
-              <div class="card-subtitle">${Math.round(totals.calories)} kcal consommées</div>
-            </div>
-            <button class="btn btn-sm" onclick="App.navigate('nutrition')">+ Ajouter</button>
-          </div>
-          <div class="macro-bars">${macroBars}</div>
-          <div style="margin-top:12px">${foodsHtml}</div>
-        </div>
-
-        <div class="streak">
-          <span class="fire">${streak > 0 ? agogeIcon('fire') : agogeIcon('bed')}</span>
-          <div class="streak-info">
-            <div class="streak-count">${streak} jour${streak > 1 ? 's' : ''}</div>
-            <div class="streak-label">de régularité (séances, repas ou poids)</div>
-          </div>
-        </div>
-
-        <button class="btn btn-outline btn-block" onclick="App.navigate('body')">${agogeIcon('chart')} Voir mon évolution physique</button>
-      `;
-    } catch (e) {
-      container.innerHTML = `
-        <div class="card">
-          <div class="card-title" style="color:var(--danger)">${agogeIcon('warning')} Impossible de charger</div>
-          <p class="card-subtitle" style="margin-top:8px">${e.message}</p>
-          <button class="btn btn-primary btn-block" style="margin-top:12px" onclick="App.navigate('home')">Réessayer</button>
-        </div>
-      `;
-    }
+  // Un jour compte s'il contient une séance terminée, une pesée ou un repas
+  function trackedDays({ sessions, weights, stats }) {
+    const days = new Set(stats ? stats.tracked_dates : []);
+    sessions.filter((s) => !Number(s.is_template)).forEach((s) => days.add(s.date));
+    weights.forEach((w) => days.add(w.date));
+    return days;
   }
 
-  return { render };
+  function streak(days) {
+    let day = UI.today();
+    if (!days.has(day)) day = UI.addDays(day, -1);
+    let count = 0;
+    while (days.has(day)) {
+      count++;
+      day = UI.addDays(day, -1);
+    }
+    return count;
+  }
+
+  // Le programme commencé, sinon celui dont la dernière séance est la plus ancienne
+  function nextProgram(sessions) {
+    const programs = sessions.filter((s) => Number(s.is_template));
+    const started = programs.find((s) => s.done_exercises > 0);
+    if (started) return started;
+    const lastDone = (program) => sessions
+      .filter((s) => !Number(s.is_template) && s.name === program.name)
+      .reduce((max, s) => (s.date > max ? s.date : max), '');
+    return programs.slice().sort((a, b) => lastDone(a).localeCompare(lastDone(b)))[0];
+  }
+
+  function hero(sessions) {
+    const program = nextProgram(sessions);
+    const last = sessions.filter((s) => !Number(s.is_template)).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)[0];
+    if (!program) {
+      return html`
+        <section class="hero">
+          <p>Pour commencer</p>
+          <h2>Crée ton premier programme</h2>
+          <button type="button" class="btn btn-primary" data-act="program:new">Créer un programme</button>
+        </section>`;
+    }
+    const started = program.done_exercises > 0;
+    return html`
+      <section class="hero">
+        <p>${started ? 'Séance en cours' : 'Prochaine séance'}</p>
+        <h2>${program.name}</h2>
+        <p class="hero-meta">${started ? `${program.done_exercises} sur ${program.nb_exercises} exercices faits` : `${program.nb_exercises} exercices, ${program.nb_sets} séries`}</p>
+        <a class="btn btn-primary" href="#/seances/${program.id}">${icon('play')} ${started ? 'Reprendre' : 'Démarrer'}</a>
+        ${last ? html`<p class="hero-last">Dernière séance : ${last.name}, ${UI.relativeDay(last.date).toLowerCase()}</p>` : ''}
+      </section>`;
+  }
+
+  function weightPanel(weights) {
+    const last = weights[weights.length - 1];
+    if (!last) {
+      return html`
+        <section class="panel">
+          <div class="panel-head"><h2>Poids</h2></div>
+          <p class="muted">Aucune pesée pour l'instant.</p>
+          <a class="btn btn-block" href="#/physique">Ajouter mon poids</a>
+        </section>`;
+    }
+    const since = UI.addDays(UI.today(), -30);
+    const base = weights.find((w) => w.date >= since) || last;
+    const diff = last.weight - base.weight;
+    return html`
+      <a class="panel panel-link" href="#/physique">
+        <div class="panel-head"><h2>Poids</h2><span class="muted">${UI.relativeDay(last.date)}</span></div>
+        <p class="big-value"><strong>${num(last.weight, 1)}</strong> kg</p>
+        <p class="muted">${Math.abs(diff) < 0.05 ? 'Stable' : `${diff > 0 ? '+' : '−'}${num(Math.abs(diff), 1)} kg`} sur 30 jours</p>
+      </a>`;
+  }
+
+  function streakPanel(data) {
+    const days = trackedDays(data);
+    const count = streak(days);
+    const week = Array.from({ length: 7 }, (_, i) => UI.addDays(UI.today(), i - 6));
+    return html`
+      <section class="panel">
+        <div class="panel-head"><h2>Régularité</h2></div>
+        <p class="big-value"><strong>${count}</strong> jour${count > 1 ? 's' : ''} d'affilée</p>
+        <ol class="week">
+          ${week.map((day) => html`<li class="${days.has(day) ? 'is-done' : ''}">
+            <i>${days.has(day) ? icon('check') : ''}</i><span>${UI.formatDate(day, { weekday: 'narrow' })}</span></li>`)}
+        </ol>
+      </section>`;
+  }
+
+  function draw(data) {
+    const { profile, sessions, weights, journal, water } = data;
+    const name = String(profile.first_name || profile.name || '').split(' ')[0];
+    const { entries, totals, goal } = journal;
+    return html`
+      <header class="page-head">
+        <div>
+          <p class="muted">${UI.formatDate(UI.today(), { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+          <h1>Salut ${name}</h1>
+        </div>
+      </header>
+      ${hero(sessions)}
+      <div class="columns">
+        <div class="col-main">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Alimentation</h2>
+              <button type="button" class="btn btn-small" data-act="home:add-food">${icon('plus')} Ajouter</button>
+            </div>
+            ${UI.daySummary(totals, goal)}
+            ${goal && goal.calories > 0 ? '' : html`<a class="btn btn-block" href="#/alimentation">Définir mes objectifs</a>`}
+            ${entries.length ? html`
+              <ul class="rows">
+                ${entries.slice(0, 4).map((e) => html`
+                  <li class="row">
+                    ${FoodPicker.thumb(e.image_url, e.source === 'recipe' ? 'clipboard' : 'bowlFood')}
+                    <span class="row-main"><span class="row-title">${e.food_name}</span><span class="row-sub">${num(e.quantity)} ${e.unit}</span></span>
+                    <span class="row-value"><b>${num(e.calories)}</b><small>kcal</small></span>
+                  </li>`)}
+              </ul>
+              <a class="link" href="#/alimentation">Voir tout le journal</a>` : ''}
+          </section>
+        </div>
+        <div class="col-side">
+          ${water ? UI.waterPanel(water, UI.today()) : ''}
+          ${weightPanel(weights)}
+          ${streakPanel(data)}
+        </div>
+      </div>`;
+  }
+
+  UI.on({
+    'home:add-food': () => NutritionPage.addToday()
+  });
+
+  return { render: () => UI.view('accueil', load, draw) };
 })();
 
 window.HomePage = HomePage;
-

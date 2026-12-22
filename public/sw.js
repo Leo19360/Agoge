@@ -1,115 +1,68 @@
-/* AGOGE Service Worker - PWA offline support */
-const CACHE_NAME = 'agoge-v8';
+/* AGOGE - Service worker : l'application s'ouvre même sans réseau.
+   Les données de l'API ne passent pas ici, elles sont gérées par js/api.js. */
+const CACHE_NAME = 'agoge-v9';
 const ASSETS = [
   '/',
-  '/index.html',
-  '/logo.png',
-  '/css/style.css',
   '/manifest.json',
+  '/css/style.css',
+  '/icons/mark.png',
+  '/icons/favicon.png',
+  '/icons/icon-192.png',
+  '/fonts/barlow-latin-400-normal.woff2',
+  '/fonts/barlow-latin-500-normal.woff2',
+  '/fonts/barlow-latin-600-normal.woff2',
+  '/fonts/barlow-latin-700-normal.woff2',
+  '/fonts/barlow-condensed-latin-600-normal.woff2',
+  '/fonts/barlow-condensed-latin-700-normal.woff2',
+  '/fonts/cinzel-latin-700-normal.woff2',
+  '/fonts/big-shoulders-stencil-text-latin-700-normal.woff2',
+  '/js/theme.js',
+  '/js/icons.js',
+  '/js/ui.js',
   '/js/db.js',
   '/js/api.js',
-  '/js/theme.js',
   '/js/charts.js',
-  '/js/app.js',
+  '/js/components/calorieCalculator.js',
+  '/js/components/foodPicker.js',
   '/js/pages/home.js',
   '/js/pages/sessions.js',
   '/js/pages/nutrition.js',
   '/js/pages/body.js',
-  '/js/pages/profile.js'
+  '/js/pages/profile.js',
+  '/js/app.js'
 ];
 
-// Install : cache les assets statiques
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
-// Activate : nettoie les vieux caches
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
-    )).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
   );
 });
 
-function cacheResponse(request, response) {
-  // Ne pas mettre en cache les requêtes non-GET (POST/PUT/DELETE). Cache API accepte principalement GET.
-  if (request.method && request.method.toUpperCase() !== 'GET') {
-    return Promise.resolve(response);
-  }
-  return caches.open(CACHE_NAME).then((cache) => {
-    cache.put(request, response.clone()).catch(() => {/* ignore cache put errors */});
-    return response;
-  });
-}
-
-function networkFirst(request) {
-  return fetch(request)
-    .then((response) => cacheResponse(request, response))
-    .catch(() => caches.match(request));
-}
-
-function cacheFirst(request) {
-  return caches.match(request).then((cached) => {
-    if (cached) return cached;
-    return fetch(request).then((response) => cacheResponse(request, response));
-  });
-}
-
-// Fetch : stratégie network-first pour le frontend, avec fallback cache pour les API et assets
+// Réseau d'abord pour toujours servir la dernière version, copie locale en secours
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
-  // IMPORTANT :
-  // Le service worker ne gère que les requêtes provenant
-  // de notre propre site.
-  // Les images externes (Open Food Facts, etc.) passent
-  // directement par le navigateur.
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  const isApi = url.pathname.startsWith('/api/');
-  const isDocument =
-    event.request.mode === 'navigate' ||
-    event.request.destination === 'document';
-
-  const isFrontendAsset =
-    ['script', 'style', 'manifest', 'image'].includes(event.request.destination) ||
-    ['/index.html', '/logo.png', '/manifest.json'].includes(url.pathname);
-
-  if (isApi) {
-    event.respondWith(networkFirst(event.request));
-    return;
-  }
-
-  if (isDocument || isFrontendAsset) {
-    event.respondWith(
-      networkFirst(event.request).catch(() => caches.match('/index.html'))
-    );
-    return;
-  }
-
-  event.respondWith(cacheFirst(event.request));
-});
-
-// Sync : synchronise les actions hors-ligne quand le réseau revient
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'sync-agoge') {
-    event.waitUntil(syncOfflineData());
-  }
-});
-
-async function syncOfflineData() {
-  try {
-    const clients = await self.clients.matchAll();
-    for (const client of clients) {
-      client.postMessage({ type: 'SYNC_NOW' });
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const key = request.mode === 'navigate' ? '/' : request;
+    try {
+      const response = await fetch(request);
+      if (response.ok) cache.put(key, response.clone());
+      return response;
+    } catch (e) {
+      return (await cache.match(key)) || Response.error();
     }
-  } catch (e) {
-    console.log('Sync error', e);
-  }
-}
-
+  })());
+});

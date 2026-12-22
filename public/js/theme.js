@@ -1,61 +1,38 @@
 /* ============================================
-   AGOGE - Gestion des thèmes (choix de style)
+   AGOGE - Thèmes
+   Chargé dans le <head> : le thème enregistré est appliqué
+   avant le premier rendu, sans flash.
    ============================================ */
 const ThemeManager = (() => {
   const STORAGE_KEY = 'agoge_theme';
   const DEFAULT_THEME = 'noir';
 
   const THEMES = [
-    { id: 'noir', label: 'Spartan noir', desc: 'Rouge & noir', primary: '#e8214f', accent: '#e8214f' },
-    { id: 'marbre', label: 'Marbre & bronze', desc: 'Clair antique', primary: '#a5652f', accent: '#7c8c5f' },
-    { id: 'militaire', label: 'Militaire tactique', desc: 'Olive & orange', primary: '#d97b29', accent: '#8fae4f' },
-    { id: 'arene', label: 'Arène', desc: 'Bordeaux & or', primary: '#7a1f1f', accent: '#c9a35a' }
+    { id: 'noir', label: 'Spartiate', desc: 'Noir et carmin', swatch: ['#0b0b0c', '#dc143c'] },
+    { id: 'marbre', label: 'Marbre', desc: 'Clair et bronze', swatch: ['#f3eee3', '#8a4f20'] },
+    { id: 'militaire', label: 'Militaire', desc: 'Olive et orange', swatch: ['#181b13', '#d97b29'] },
+    { id: 'arene', label: 'Arène', desc: 'Bordeaux et or', swatch: ['#17110e', '#c9a35a'] }
   ];
 
-  function isValid(id) {
-    return THEMES.some((t) => t.id === id);
-  }
-
-  function getStored() {
-    try { return localStorage.getItem(STORAGE_KEY); } catch (e) { return null; }
-  }
-
-  function setStored(id) {
-    try { localStorage.setItem(STORAGE_KEY, id); } catch (e) {}
-  }
+  const isValid = (id) => THEMES.some((t) => t.id === id);
 
   function getCurrent() {
-    const stored = getStored();
+    let stored = null;
+    try { stored = localStorage.getItem(STORAGE_KEY); } catch (e) { /* stockage bloqué */ }
     return isValid(stored) ? stored : DEFAULT_THEME;
   }
 
-  function apply(theme, opts = {}) {
+  function apply(theme) {
     const id = isValid(theme) ? theme : DEFAULT_THEME;
-    document.documentElement.setAttribute('data-theme', id);
-    if (opts.persist) setStored(id);
+    document.documentElement.dataset.theme = id;
+    try { localStorage.setItem(STORAGE_KEY, id); } catch (e) { /* stockage bloqué */ }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = THEMES.find((t) => t.id === id).swatch[0];
     return id;
   }
 
-  // Applique immédiatement puis persiste côté serveur (best effort)
-  async function setTheme(theme) {
-    const id = apply(theme, { persist: true });
-    try {
-      await API.setTheme(id);
-    } catch (e) {
-      console.log('Theme non sauvegarde cote serveur :', e.message);
-    }
-    return id;
-  }
-
-  // Au démarrage : priorité au profil serveur, sinon localStorage
-  async function init(profile) {
-    let theme = getStored();
-    if (profile && isValid(profile.theme)) theme = profile.theme;
-    return apply(theme, { persist: true });
-  }
-
-  return { THEMES, DEFAULT_THEME, getCurrent, apply, setTheme, init };
+  apply(getCurrent());
+  return { THEMES, getCurrent, apply };
 })();
 
 window.ThemeManager = ThemeManager;
-
