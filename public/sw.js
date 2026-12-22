@@ -1,12 +1,15 @@
 /* AGOGE - Service worker : l'application s'ouvre même sans réseau.
    Les données de l'API ne passent pas ici, elles sont gérées par js/api.js. */
-const CACHE_NAME = 'agoge-v11';
+const CACHE_NAME = 'agoge-v12';
 const ASSETS = [
   '/',
   '/manifest.json',
   '/css/style.css',
-  '/icons/mark.png',
+  '/icons/mark-head.svg',
+  '/icons/mark-crest.svg',
+  '/icons/wordmark.svg',
   '/icons/favicon.png',
+  '/icons/favicon.svg',
   '/icons/icon-192.png',
   '/fonts/barlow-latin-400-normal.woff2',
   '/fonts/barlow-latin-500-normal.woff2',
