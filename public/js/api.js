@@ -146,6 +146,14 @@ const API = (() => {
       setWaterGoal: (goal_ml) => send('/api/nutrition/water-goal', { method: 'PUT', body: { goal_ml } })
     },
 
+    meals: {
+      list: () => get('/api/meals'),
+      create: (data) => send('/api/meals', { method: 'POST', body: data }),
+      remove: (id) => send(`/api/meals/${id}`, { method: 'DELETE' }),
+      add: (id, data) => write('POST', `/api/meals/${id}/add`, data),
+      copy: (data) => write('POST', '/api/meals/copy', data)
+    },
+
     body: {
       weight: () => get('/api/body/weight'),
       addWeight: (data) => write('POST', '/api/body/weight', data),

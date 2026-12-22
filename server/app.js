@@ -10,6 +10,7 @@ const fs = require('fs');
 const authRoutes = require('./routes/auth');
 const sessionRoutes = require('./routes/sessions');
 const nutritionRoutes = require('./routes/nutrition');
+const mealRoutes = require('./routes/meals');
 const bodyRoutes = require('./routes/body');
 
 const app = express();
@@ -96,6 +97,7 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/nutrition', nutritionRoutes);
+app.use('/api/meals', mealRoutes);
 app.use('/api/body', bodyRoutes);
 
 // 404 pour l'API

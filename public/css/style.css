@@ -542,7 +542,9 @@ body:has(#rest-timer:not([hidden])) #view { padding-bottom: calc(var(--nav-h) + 
 .meal-head { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
 .meal-head h3 { flex: 1; }
 .meal-head span { color: var(--dim); font-variant-numeric: tabular-nums; }
-.meal-head .icon-btn { color: var(--accent); margin-right: -10px; }
+.meal-head .icon-btn { color: var(--accent); }
+.meal-head .icon-btn:last-child { margin-right: -10px; }
+.meal-head .icon-quiet { color: var(--dim); margin-right: -8px; }
 .meal .rows { padding-bottom: 8px; }
 .meal .rows > li + li { border-top-color: color-mix(in srgb, var(--line) 55%, transparent); }
 

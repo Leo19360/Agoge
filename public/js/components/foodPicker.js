@@ -8,9 +8,10 @@
 const FoodPicker = (() => {
   const { html, icon, num, parse, on } = UI;
 
-  let options = {};     // { title, action, meal, recipes, onPick, onRecipe }
+  let options = {};     // { title, action, meal, recipes, meals, onPick, onRecipe, onMeal }
   let foods = [];       // aliments actuellement listés
   let recipes = [];
+  let meals = [];       // repas favoris
   let selected = null;
   let dialog = null;
   let requestId = 0;
@@ -68,10 +69,23 @@ const FoodPicker = (() => {
       <span class="row-value"><b>${num(recipe.calories)}</b><small>kcal</small></span>
     </button></li>`;
 
-  const matches = (recipe, query) => {
-    const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return plain(recipe.name).includes(plain(query.trim()));
-  };
+  const mealRow = (meal, action) => html`
+    <li><button type="button" class="row" data-act="${action}" data-id="${meal.id}">
+      ${thumb('', 'star')}
+      <span class="row-main">
+        <span class="row-title">${meal.name}</span>
+        <span class="row-sub">${meal.items.map((item) => item.food_name).join(', ')}</span>
+      </span>
+      <span class="row-value"><b>${num(meal.calories)}</b><small>kcal</small></span>
+    </button></li>`;
+
+  const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const matching = (list, query) => list.filter((item) => plain(item.name).includes(plain(query.trim())));
+
+  const mealsHtml = (list) => (list.length
+    ? html`<h3>Repas favoris</h3><ul class="rows">${list.map((meal) => mealRow(meal, 'food:meal'))}</ul>` : '');
+  const recipesHtml = (list) => (list.length
+    ? html`<h3>Recettes</h3><ul class="rows">${list.map(recipeRow)}</ul>` : '');
 
   function show(content) {
     const box = dialog && dialog.querySelector('.picker-results');
@@ -85,9 +99,10 @@ const FoodPicker = (() => {
     // Une recette du journal se rajoute depuis la liste des recettes
     foods = recent.filter((food) => food.source !== 'recipe');
     show(html`
+      ${mealsHtml(meals)}
       ${foods.length ? html`<h3>Récents</h3><ul class="rows">${foods.map(foodRow)}</ul>` : ''}
-      ${recipes.length ? html`<h3>Recettes</h3><ul class="rows">${recipes.map(recipeRow)}</ul>` : ''}
-      ${foods.length || recipes.length ? '' : html`<p class="muted">Cherche un aliment, par exemple « riz » ou « poulet ».</p>`}`);
+      ${recipesHtml(recipes)}
+      ${foods.length || recipes.length || meals.length ? '' : html`<p class="muted">Cherche un aliment, par exemple « riz » ou « poulet ».</p>`}`);
   }
 
   async function search(query, full) {
@@ -102,12 +117,14 @@ const FoodPicker = (() => {
     }
     if (id !== requestId) return;
     foods = result.foods;
-    const foundRecipes = recipes.filter((recipe) => matches(recipe, query));
-    const nothing = !foods.length && !foundRecipes.length;
+    const foundRecipes = matching(recipes, query);
+    const foundMeals = matching(meals, query);
+    const nothing = !foods.length && !foundRecipes.length && !foundMeals.length;
     show(html`
       ${result.remote === 'unavailable' ? html`<p class="note">${icon('warning')} Open Food Facts ne répond pas. Voici les aliments d'Agoge.</p>` : ''}
       ${foods.length ? html`<ul class="rows">${foods.map(foodRow)}</ul>` : ''}
-      ${foundRecipes.length ? html`<h3>Recettes</h3><ul class="rows">${foundRecipes.map(recipeRow)}</ul>` : ''}
+      ${mealsHtml(foundMeals)}
+      ${recipesHtml(foundRecipes)}
       ${nothing ? html`<p class="muted">${full ? `Aucun aliment trouvé pour « ${query} ».` : 'Rien dans les aliments de base.'}</p>` : ''}
       ${full && result.remote !== 'unavailable' ? '' : html`<button type="button" class="btn btn-block" data-act="food:search-all">${icon('magnify')} ${full ? 'Réessayer' : 'Chercher aussi les produits du commerce'}</button>`}
       ${full ? html`<button type="button" class="btn btn-block" data-act="food:manual">Saisir les valeurs à la main</button>` : ''}`);
@@ -229,8 +246,8 @@ const FoodPicker = (() => {
 
   // ---------- OUVERTURE ----------
   function open(config) {
-    options = { action: 'Ajouter', recipes: [], ...config };
-    recipes = options.recipes;
+    options = { action: 'Ajouter', recipes: [], meals: [], ...config };
+    ({ recipes, meals } = options);
     foods = [];
     dialog = UI.modal(options.title, html`
       <form class="search" data-submit="food:search" role="search">
@@ -254,6 +271,7 @@ const FoodPicker = (() => {
     'food:search-all': () => search(query(), true),
     'food:choose': ({ index }) => choose(foods[Number(index)]),
     'food:recipe': ({ id }) => options.onRecipe(recipes.find((r) => r.id === Number(id))),
+    'food:meal': ({ id }) => options.onMeal(meals.find((m) => m.id === Number(id))),
     'food:portion': ({ grams }, el) => {
       const sheet = el.closest('dialog');
       sheet.querySelector('[name="grams"]').value = grams;
@@ -273,7 +291,7 @@ const FoodPicker = (() => {
     'food:barcode': (data, form) => loadBarcode(data.code, form.closest('dialog'))
   });
 
-  return { open, scale, previewHtml, thumb, currentMeal, MEALS };
+  return { open, scale, previewHtml, thumb, mealRow, currentMeal, MEALS };
 })();
 
 window.FoodPicker = FoodPicker;

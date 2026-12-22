@@ -32,12 +32,10 @@ async function totalsForDate(userId, date) {
 // D'où vient l'aliment du journal, pour pouvoir le retrouver et le rajouter
 const FOOD_SOURCES = ['generic', 'local', 'off', 'recipe', 'manual'];
 
-// Types de repas autorisés
-const MEAL_TYPES = ['petit_dejeuner', 'dejeuner', 'collation', 'diner'];
 function normalizeMealType(mt) {
   if (!mt) return null;
   const v = String(mt).toLowerCase().replace(/-/g, '_');
-  return MEAL_TYPES.includes(v) ? v : null;
+  return validators.MEAL_TYPES.includes(v) ? v : null;
 }
 
 // Repas d'une date

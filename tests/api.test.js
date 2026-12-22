@@ -201,6 +201,38 @@ test('API', async (t) => {
     assert.equal(saved.waist, null);
   });
 
+  await t.test('copier un jour et garder un repas en favori', async () => {
+    const [monday, tuesday, wednesday] = ['2026-02-02', '2026-02-03', '2026-02-04'];
+    const add = (food_name, meal_type, calories) => call('POST', '/nutrition/entries', { date: monday, food_name, quantity: 150, unit: 'g', meal_type, source: 'generic', calories, proteins: 1, carbs: 2, fats: 3 });
+    await add('Avoine', 'petit_dejeuner', 200);
+    await add('Riz', 'dejeuner', 300);
+    await add('Poulet', 'dejeuner', 250);
+    const journal = async (day) => (await call('GET', `/nutrition/entries?date=${day}`)).body;
+
+    assert.equal((await call('POST', '/meals/copy', { from: monday, to: monday })).status, 400);
+    assert.equal((await call('POST', '/meals/copy', { from: 'hier', to: tuesday })).status, 400);
+    assert.deepEqual((await call('POST', '/meals/copy', { from: monday, to: tuesday })).body, { count: 3 });
+    assert.deepEqual((await call('POST', '/meals/copy', { from: monday, to: wednesday, meal_type: 'dejeuner' })).body, { count: 2 });
+    near((await journal(tuesday)).totals.calories, 750);
+    assert.deepEqual((await journal(wednesday)).entries.map((e) => e.food_name), ['Poulet', 'Riz']);
+
+    assert.equal((await call('POST', '/meals', { name: 'Vide', date: monday, meal_type: 'diner' })).status, 400);
+    const { id } = (await call('POST', '/meals', { name: 'Midi type', date: monday, meal_type: 'dejeuner' })).body;
+    const [meal] = (await call('GET', '/meals')).body;
+    assert.deepEqual([meal.id, meal.name, meal.calories, meal.items.map((i) => i.food_name)], [id, 'Midi type', 550, ['Riz', 'Poulet']]);
+    assert.deepEqual((await call('POST', `/meals/${id}/add`, { date: wednesday, meal_type: 'diner' })).body, { count: 2 });
+    assert.equal((await journal(wednesday)).entries.filter((e) => e.meal_type === 'diner').length, 2);
+
+    const mine = token;
+    token = (await call('POST', '/auth/register', { name: 'Voisin', email: `voisin-${Date.now()}@example.com`, password: 'Motdepasse1' })).body.token;
+    assert.deepEqual((await call('GET', '/meals')).body, []);
+    assert.equal((await call('POST', `/meals/${id}/add`, { date: monday })).status, 404);
+    assert.equal((await call('DELETE', `/meals/${id}`)).status, 404);
+    token = mine;
+    assert.equal((await call('DELETE', `/meals/${id}`)).status, 200);
+    assert.equal((await journal(wednesday)).entries.length, 4, 'le journal ne change pas');
+  });
+
   await t.test("objectifs : le poids du calcul est gardé, l'activité rejoint le profil", async () => {
     await call('POST', '/body/weight', { date, weight: 80 });
     await call('PUT', '/nutrition/goals', { calories: 2759, proteins: 144, carbs: 356, fats: 84, weight_kg: 80 });

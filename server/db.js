@@ -401,6 +401,31 @@ const TABLES = [
     FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  // Repas favoris : copie des aliments au moment où le repas est gardé
+  `CREATE TABLE IF NOT EXISTS meals (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS meal_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    meal_id INT NOT NULL,
+    food_name VARCHAR(255) NOT NULL,
+    quantity DOUBLE DEFAULT 100,
+    unit VARCHAR(10) DEFAULT 'g',
+    source VARCHAR(20) NULL,
+    source_ref VARCHAR(255) NULL,
+    image_url VARCHAR(500) NULL,
+    calories DOUBLE DEFAULT 0,
+    proteins DOUBLE DEFAULT 0,
+    carbs DOUBLE DEFAULT 0,
+    fats DOUBLE DEFAULT 0,
+    FOREIGN KEY (meal_id) REFERENCES meals(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS password_resets (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
