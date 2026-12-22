@@ -10,6 +10,7 @@ const SessionsPage = (() => {
   ];
 
   let session = null;   // programme ou séance affichée
+  let progress = [];    // progression par exercice, depuis les séances terminées
   let library = null;   // exercices proposés à la création
   let editingId = null; // programme en cours de modification
 
@@ -23,7 +24,10 @@ const SessionsPage = (() => {
     return html`
       <header class="page-head">
         <h1>Séances</h1>
-        <button type="button" class="btn btn-primary" data-act="program:new">${icon('plus')} Programme</button>
+        <div class="page-actions">
+          ${history.length ? html`<a class="btn" href="#/progression">${icon('chart')} Progression</a>` : ''}
+          <button type="button" class="btn btn-primary" data-act="program:new">${icon('plus')} Programme</button>
+        </div>
       </header>
       ${programs.length ? html`
         <ul class="programs">
@@ -66,8 +70,10 @@ const SessionsPage = (() => {
 
   // ---------- ENTRAÎNEMENT ----------
   function open(id) {
-    return UI.view(`seance-${id}`, () => API.sessions.get(id), (data) => {
+    const load = () => Promise.all([API.sessions.get(id), API.sessions.progress().catch(() => [])]);
+    return UI.view(`seance-${id}`, load, ([data, exercises]) => {
       session = data;
+      progress = exercises;
       return drawSession();
     });
   }
@@ -100,6 +106,111 @@ const SessionsPage = (() => {
     return `${reps} × ${weight > 0 ? `${num(weight, 2)} kg` : '–'}`;
   };
 
+  // ---------- PROGRESSION ----------
+  const progressOf = (key) => progress.find((p) => p.key === key);
+  const load = ({ reps, weight }) => (weight > 0 ? `${reps} × ${num(weight, 2)} kg` : `${reps} reps`);
+  // "10, 10, 9 reps à 62,5 kg, puis 12 reps à 50 kg"
+  function allSets(sets) {
+    const groups = [];
+    for (const { weight, reps } of sets) {
+      const last = groups[groups.length - 1];
+      if (last && last.weight === weight) last.reps.push(reps);
+      else groups.push({ weight, reps: [reps] });
+    }
+    return groups.map((g) => `${g.reps.join(', ')} reps${g.weight > 0 ? ` à ${num(g.weight, 2)} kg` : ''}`).join(', puis ');
+  }
+
+  // Séries à la charge la plus haute : ce sont elles que le conseil fait évoluer
+  function topSets(ex) {
+    const max = Math.max(...ex.sets.map((s) => Number(s.target_weight) || 0));
+    return ex.sets.filter((s) => (Number(s.target_weight) || 0) === max);
+  }
+
+  function lastTimeHtml(ex) {
+    const past = progressOf(ex.key);
+    if (!past) return '';
+    const advice = past.suggestion;
+    const useful = advice && !ex.sets.some(isDone) && Number(topSets(ex)[0].target_weight) !== advice.weight;
+    return html`
+      <p class="last-time">
+        <button type="button" class="link" data-act="progress:open" data-key="${past.key}">Dernière fois</button>
+        ${UI.formatDate(past.last.date)} : ${allSets(past.last.sets)}
+      </p>
+      ${useful ? html`
+        <button type="button" class="advice" data-act="exercise:advice" data-id="${ex.id}">
+          ${icon(advice.action === 'up' ? 'chart' : 'arrowsRotate')}
+          ${advice.action === 'up' ? `Objectif atteint : passe à ${num(advice.weight, 2)} kg` : `Reprends ${num(advice.weight, 2)} kg`}
+        </button>` : ''}`;
+  }
+
+  function drawProgress(exercises) {
+    progress = exercises;
+    const rows = [...exercises].sort((a, b) => b.last.date.localeCompare(a.last.date) || a.name.localeCompare(b.name));
+    return html`
+      <header class="page-head">
+        <div class="page-title">
+          <a class="icon-btn" href="#/seances" aria-label="Retour aux séances">${icon('arrowLeft')}</a>
+          <h1>Progression</h1>
+        </div>
+      </header>
+      ${rows.length ? html`
+        <section class="panel">
+          <ul class="rows">
+            ${rows.map((p) => html`
+              <li><button type="button" class="row" data-act="progress:open" data-key="${p.key}">
+                <span class="row-main">
+                  <span class="row-title">${p.name}</span>
+                  <span class="row-sub">${UI.formatDate(p.last.date)}, ${p.count} séance${p.count > 1 ? 's' : ''}</span>
+                </span>
+                <span class="row-value"><b>${load(p.best)}</b><small>Record</small></span>
+                ${icon('arrowRight')}
+              </button></li>`)}
+          </ul>
+        </section>` : html`
+        <div class="empty">
+          <span class="mark" aria-hidden="true"></span>
+          <h2>Rien à montrer pour l'instant</h2>
+          <p>Termine une séance avec tes répétitions et tes charges : ta courbe et tes records s'affichent ici.</p>
+          <a class="btn btn-primary" href="#/seances">Voir mes programmes</a>
+        </div>`}`;
+  }
+
+  const renderProgress = () => UI.view('progression', () => API.sessions.progress(), drawProgress);
+
+  function openProgress(key) {
+    const p = progressOf(key);
+    if (!p) return;
+    const weighted = p.best.weight > 0;
+    const dialog = UI.modal(p.name, html`
+      <dl class="facts-big">
+        <div><dt>Record</dt><dd>${load(p.best)}</dd><dd class="hint">${UI.formatDate(p.best.date, { day: 'numeric', month: 'long', year: 'numeric' })}</dd></div>
+        ${p.best_max ? html`<div><dt>Maximum estimé</dt><dd>${num(p.best_max.value, 1)} kg</dd><dd class="hint">sur une répétition</dd></div>` : ''}
+      </dl>
+      ${new Set(p.history.map((h) => h.date)).size > 1
+        ? html`<h3>${weighted ? 'Charge la plus lourde (kg)' : 'Répétitions'}</h3><div class="chart-box"></div>`
+        : html`<p class="muted">La courbe s'affiche dès ta deuxième séance avec cet exercice.</p>`}
+      <h3>Dernières séances</h3>
+      <ul class="plain-rows">
+        ${p.history.slice(-10).reverse().map((h) => html`
+          <li><span>${allSets(h.sets)}</span><span class="muted">${UI.formatDate(h.date)}</span></li>`)}
+      </ul>`);
+    const box = dialog.querySelector('.chart-box');
+    if (box) {
+      Charts.line(box, p.history.map((h) => ({ date: h.date, value: weighted ? h.weight : h.reps })),
+        { label: `Progression, ${p.name}`, unit: weighted ? 'kg' : 'répétitions' });
+    }
+  }
+
+  // Compare la série aux séances passées, et garde le nouveau record pour les séries suivantes
+  function isRecord(ex, set) {
+    const past = progressOf(ex.key);
+    if (!past || !(set.reps > 0)) return false;
+    const { weight, reps } = past.best;
+    if (set.weight < weight || (set.weight === weight && set.reps <= reps)) return false;
+    past.best = { weight: set.weight, reps: set.reps, date: UI.today() };
+    return true;
+  }
+
   function exerciseHtml(ex, readOnly) {
     const done = Number(ex.done) === 1;
     const max = Math.max(0, ...ex.sets.map((s) => Number(s.weight) || 0));
@@ -114,6 +225,7 @@ const SessionsPage = (() => {
             ? html`<span class="tick ${done ? 'is-on' : ''}" role="img" aria-label="${done ? 'Fait' : 'Non fait'}">${done ? icon('check') : ''}</span>`
             : html`<button type="button" class="tick ${done ? 'is-on' : ''}" role="checkbox" aria-checked="${done ? 'true' : 'false'}" aria-label="${ex.name} terminé" data-act="exercise:toggle" data-id="${ex.id}">${done ? icon('check') : ''}</button>`}
         </div>
+        ${readOnly ? '' : lastTimeHtml(ex)}
         <div class="sets">
           ${ex.sets.map((set) => (readOnly
             ? html`<span class="set ${isDone(set) ? 'is-done' : ''}"><small>S${set.set_number}</small>${isDone(set) ? setLabel(set) : 'Non faite'}</span>`
@@ -184,6 +296,8 @@ const SessionsPage = (() => {
     const { ex, set } = findSet(id);
     const done = isDone(set);
     const targetReps = parse(set.target_reps);
+    const past = progressOf(ex.key);
+    const before = past && past.last.sets[set.set_number - 1];
     UI.modal(`${ex.name}, série ${set.set_number}`, html`
       <form class="stack" data-submit="set:save">
         <input type="hidden" name="id" value="${set.id}">
@@ -195,7 +309,10 @@ const SessionsPage = (() => {
             <input type="number" name="weight" class="input-big" min="0" max="2000" step="any" inputmode="decimal" value="${done ? set.weight : set.target_weight || ''}">
           </label>
         </div>
-        ${set.target_reps ? html`<p class="muted">Objectif : ${set.target_reps} reps${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}</p>` : ''}
+        ${set.target_reps || before ? html`<p class="muted">${[
+          set.target_reps && `Objectif : ${set.target_reps} reps${set.target_weight > 0 ? ` à ${num(set.target_weight, 2)} kg` : ''}`,
+          before && `Dernière fois : ${load(before)}`
+        ].filter(Boolean).join('. ')}.</p>` : ''}
         <button type="submit" class="btn btn-primary btn-block">Valider et lancer le repos</button>
         ${done ? html`<button type="button" class="btn btn-block" data-act="set:clear" data-id="${set.id}">Annuler cette série</button>` : ''}
       </form>`);
@@ -356,6 +473,18 @@ const SessionsPage = (() => {
       redraw();
     },
 
+    'exercise:advice': async ({ id }) => {
+      const ex = findExercise(id);
+      const { weight } = progressOf(ex.key).suggestion;
+      for (const set of topSets(ex)) {
+        await API.sessions.updateSet(set.id, { target_weight: weight, weight });
+        Object.assign(set, { target_weight: weight, weight });
+      }
+      redraw();
+      toast(`${ex.name} : ${num(weight, 2)} kg`);
+    },
+    'progress:open': ({ key }) => openProgress(key),
+
     'set:edit': ({ id }) => editSet(id),
     'set:save': async (data) => {
       const { ex, set } = findSet(data.id);
@@ -366,6 +495,7 @@ const SessionsPage = (() => {
       if (ex.sets.every(isDone) && !Number(ex.done)) await setExerciseDone(ex, true);
       else redraw();
       startRest(ex.rest_seconds || 90, ex.name);
+      if (isRecord(ex, set)) toast(`Nouveau record : ${load(set)} !`);
     },
     'set:clear': async ({ id }) => {
       const { ex, set } = findSet(id);
@@ -401,7 +531,7 @@ const SessionsPage = (() => {
     }
   });
 
-  return { render, open, stopRest };
+  return { render, open, renderProgress, stopRest };
 })();
 
 window.SessionsPage = SessionsPage;

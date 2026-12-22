@@ -10,7 +10,10 @@ const fs = require('fs');
 const authRoutes = require('./routes/auth');
 const sessionRoutes = require('./routes/sessions');
 const nutritionRoutes = require('./routes/nutrition');
+const mealRoutes = require('./routes/meals');
 const bodyRoutes = require('./routes/body');
+const reminderRoutes = require('./routes/reminders');
+const exportRoutes = require('./routes/export');
 
 const app = express();
 
@@ -47,7 +50,8 @@ app.use(helmet({
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'",
-    "script-src 'self'",
+    // 'wasm-unsafe-eval' autorise seulement WebAssembly, pour lire les codes-barres
+    "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data: blob: https://*.openfoodfacts.org https://*.openfoodfacts.net",
@@ -96,7 +100,10 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/nutrition', nutritionRoutes);
+app.use('/api/meals', mealRoutes);
 app.use('/api/body', bodyRoutes);
+app.use('/api/reminders', reminderRoutes);
+app.use('/api/export', exportRoutes);
 
 // 404 pour l'API
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route not found' }));

@@ -14,7 +14,10 @@ const ProfilePage = (() => {
     return Number.isNaN(date.getTime()) ? '' : `Membre depuis ${date.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`;
   }
 
+  let email = '';
+
   function draw(profile) {
+    email = profile.email;
     const name = profile.first_name || profile.name;
     const sex = ['female', 'F', 'femme'].includes(profile.sex) ? 'female' : ['male', 'M', 'homme'].includes(profile.sex) ? 'male' : '';
     return html`
@@ -65,9 +68,20 @@ const ProfilePage = (() => {
             </div>
           </section>
           <section class="panel">
+            <div class="panel-head"><h2>Rappels</h2></div>
+            <p class="muted">Une notification pour ta séance, tes repas, ta pesée ou ton eau.</p>
+            <div class="account-actions">
+              <button type="button" class="btn" data-act="reminders:open">${icon('bell')} Régler les rappels</button>
+            </div>
+          </section>
+          <section class="panel">
             <div class="panel-head"><h2>Compte</h2></div>
             <p class="muted">${profile.email}</p>
-            <button type="button" class="btn" data-act="profile:logout">${icon('logout')} Se déconnecter</button>
+            <div class="account-actions">
+              <button type="button" class="btn" data-act="profile:password">Changer le mot de passe</button>
+              <button type="button" class="btn" data-act="profile:export">${icon('download')} Télécharger mes données</button>
+              <button type="button" class="btn" data-act="profile:logout">${icon('logout')} Se déconnecter</button>
+            </div>
           </section>
         </div>
       </div>`;
@@ -83,7 +97,32 @@ const ProfilePage = (() => {
     return canvas.toDataURL('image/jpeg', 0.86);
   }
 
+  async function download(name, type) {
+    const filename = `agoge-${name}-${UI.today()}.${type}`;
+    const blob = await API.exportFile(name);
+    const file = new File([blob], filename, { type: blob.type });
+    // Agoge installé sur iPhone : seul le menu de partage permet d'enregistrer un fichier
+    if (navigator.standalone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') throw e; });
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60 * 1000);
+  }
+
   on({
+    'profile:export': () => UI.modal('Télécharger mes données', html`
+      <div class="stack">
+        <p class="muted">Les tableaux s'ouvrent dans Excel ou LibreOffice.</p>
+        <button type="button" class="btn btn-block" data-act="profile:download" data-name="seances" data-type="csv">Séances (tableau)</button>
+        <button type="button" class="btn btn-block" data-act="profile:download" data-name="repas" data-type="csv">Repas (tableau)</button>
+        <button type="button" class="btn btn-block" data-act="profile:download" data-name="poids" data-type="csv">Poids (tableau)</button>
+        <button type="button" class="btn btn-block" data-act="profile:download" data-name="tout" data-type="json">Tout, avec les photos (JSON)</button>
+      </div>`),
+    'profile:download': ({ name, type }) => download(name, type),
     'profile:save': async (data) => {
       await API.updateProfile({ ...data, name: data.name.trim(), first_name: data.first_name.trim(), age: parse(data.age), height: parse(data.height) });
       toast('Profil enregistré');
@@ -109,8 +148,28 @@ const ProfilePage = (() => {
       });
       input.click();
     },
+    'profile:password': () => UI.modal('Changer le mot de passe', html`
+      <form class="stack" data-submit="profile:save-password">
+        <input type="text" name="username" autocomplete="username" value="${email}" hidden>
+        <label class="field">Mot de passe actuel<input type="password" name="current_password" required autocomplete="current-password"></label>
+        <label class="field">Nouveau mot de passe
+          <input type="password" name="password" required minlength="8" autocomplete="new-password">
+          <span class="hint">8 caractères minimum, avec une lettre et un chiffre</span>
+        </label>
+        <label class="field">Confirme le nouveau mot de passe<input type="password" name="password_confirm" required minlength="8" autocomplete="new-password"></label>
+        <p class="muted">Tes autres appareils seront déconnectés.</p>
+        <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+      </form>`),
+    'profile:save-password': async ({ current_password, password, password_confirm }) => {
+      if (password !== password_confirm) return toast('Les mots de passe ne correspondent pas', 'error');
+      await API.changePassword({ current_password, password });
+      Reminders.sync().catch(() => {});
+      UI.closeAllModals();
+      return toast('Mot de passe changé');
+    },
     'profile:logout': async () => {
       if (!(await UI.confirm('Se déconnecter ?', 'Tes données restent enregistrées sur ton compte.', 'Se déconnecter', false))) return;
+      await Reminders.unsubscribe().catch(() => {});
       API.setToken(null);
       await IDB.clearCache().catch(() => {});
       window.dispatchEvent(new CustomEvent('agoge:logout'));

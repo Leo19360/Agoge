@@ -3,6 +3,7 @@ const db = require('../db');
 const { authMiddleware } = require('./auth');
 const { validationResult } = require('express-validator');
 const validators = require('../validators');
+const { exerciseKey, summarize } = require('../progression');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -12,6 +13,7 @@ async function getSessionFull(sessionId, userId) {
   if (!session) return null;
   const exercises = await db.all('SELECT * FROM exercises WHERE session_id = ? ORDER BY sort_order, id', sessionId);
   for (const ex of exercises) {
+    ex.key = exerciseKey(ex.name); // relie l'exercice à sa progression
     ex.sets = await db.all('SELECT * FROM sets WHERE exercise_id = ? ORDER BY set_number', ex.id);
   }
   session.exercises = exercises;
@@ -52,6 +54,23 @@ router.get('/:id(\\d+)', validators.idParam('id'), async (req, res) => {
     const session = await getSessionFull(sessionId, req.userId);
     if (!session) return res.status(404).json({ error: 'Séance introuvable' });
     res.json(session);
+  } catch (e) {
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+// Progression de chaque exercice, calculée depuis les séances terminées
+router.get('/progress', async (req, res) => {
+  try {
+    const rows = await db.all(`
+      SELECT s.id AS session_id, s.date, e.name, e.muscle_group, st.weight, st.reps, st.target_reps, st.done
+      FROM sessions s
+      JOIN exercises e ON e.session_id = s.id
+      JOIN sets st ON st.exercise_id = e.id
+      WHERE s.user_id = ? AND s.is_template = 0
+      ORDER BY s.date DESC, s.id DESC, e.sort_order, e.id, st.set_number
+    `, req.userId);
+    res.json(summarize(rows));
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
   }

@@ -60,7 +60,11 @@ function firstError(errors) {
   return FIELD_LABELS[field] ? `${FIELD_LABELS[field]} : valeur invalide` : 'Données invalides';
 }
 
+// Repas de la journée
+const MEAL_TYPES = ['petit_dejeuner', 'dejeuner', 'collation', 'diner'];
+
 module.exports = {
+  MEAL_TYPES,
   firstError,
   idParam,
   optionalDateQuery,

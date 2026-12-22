@@ -12,13 +12,14 @@ const NutritionPage = (() => {
   const saved = (result, message) => toast(result && result.queued ? 'Enregistré, sera synchronisé au retour du réseau' : message);
 
   async function load() {
-    const [journal, recipes, stats, water] = await Promise.all([
+    const [journal, recipes, meals, stats, water] = await Promise.all([
       API.nutrition.entries(date),
       API.nutrition.recipes().catch(() => []),
+      API.meals.list().catch(() => []),
       API.nutrition.stats(UI.today()).catch(() => null),
       API.nutrition.water(date).catch(() => null)
     ]);
-    state = { ...journal, recipes, stats, water };
+    state = { ...journal, recipes, meals, stats, water };
     return state;
   }
 
@@ -41,14 +42,24 @@ const NutritionPage = (() => {
       <section class="meal">
         <div class="meal-head">
           <h3>${label}</h3>
-          ${entries.length ? html`<span>${num(total)} kcal</span>` : ''}
+          ${entries.length ? html`<span>${num(total)} kcal</span>
+            <button type="button" class="icon-btn icon-quiet" data-act="meal:keep" data-meal="${id}" data-label="${label}" aria-label="Garder ce repas en favori : ${label}">${icon('star')}</button>` : ''}
           <button type="button" class="icon-btn" data-act="journal:add" data-meal="${id}" aria-label="Ajouter : ${label}">${icon('plus')}</button>
         </div>
         ${entries.length ? html`<ul class="rows">${entries.map(entryRow)}</ul>` : ''}
       </section>`;
   }
 
-  function draw({ entries, totals, goal, recipes, stats, water }) {
+  // Les objectifs calculés dépendent du poids : au-delà de 2 kg d'écart, ils ne sont plus justes
+  function weightChangeHtml(goal, weight) {
+    const change = goal.weight_kg && weight ? weight - goal.weight_kg : 0;
+    if (Math.abs(change) < 2) return '';
+    return html`
+      <p class="note">${icon('weightScale')} <span>Ton poids a ${change > 0 ? 'augmenté' : 'baissé'} de ${num(Math.abs(change), 1)} kg depuis ton dernier calcul.
+        <button type="button" class="link" data-act="goals:calculate">Recalculer mes objectifs</button></span></p>`;
+  }
+
+  function draw({ entries, totals, goal, recipes, meals, stats, water, current_weight }) {
     const others = entries.filter((e) => !FoodPicker.MEALS.some(([id]) => id === e.meal_type));
     return html`
       <header class="page-head">
@@ -67,11 +78,17 @@ const NutritionPage = (() => {
           <section class="panel">
             <div class="panel-head">
               <h2>Journal</h2>
-              ${entries.length ? html`<span class="muted">${entries.length} aliment${entries.length > 1 ? 's' : ''}</span>` : ''}
+              <button type="button" class="link" data-act="journal:copy">Copier un autre jour</button>
             </div>
             ${FoodPicker.MEALS.map(([id, label]) => mealSection(id, label, entries.filter((e) => e.meal_type === id)))}
             ${others.length ? mealSection('', 'Sans repas précisé', others) : ''}
           </section>
+
+          ${meals.length ? html`
+            <section class="panel">
+              <div class="panel-head"><h2>Repas favoris</h2></div>
+              <ul class="rows">${meals.map((meal) => FoodPicker.mealRow(meal, 'meal:open'))}</ul>
+            </section>` : ''}
 
           <section class="panel">
             <div class="panel-head">
@@ -98,7 +115,7 @@ const NutritionPage = (() => {
               <button type="button" class="link" data-act="goals:edit">Objectifs</button>
             </div>
             ${UI.daySummary(totals, goal)}
-            ${goal && goal.calories > 0 ? '' : html`<button type="button" class="btn btn-block" data-act="goals:edit">Définir mes objectifs</button>`}
+            ${goal && goal.calories > 0 ? weightChangeHtml(goal, current_weight) : html`<button type="button" class="btn btn-primary btn-block" data-act="goals:calculate">Calculer mes objectifs</button>`}
           </section>
           ${water ? UI.waterPanel(water, date) : ''}
           ${stats ? html`
@@ -123,7 +140,9 @@ const NutritionPage = (() => {
       action: 'Ajouter au journal',
       meal: meal || FoodPicker.currentMeal(),
       recipes: state ? state.recipes : [],
+      meals: state ? state.meals : [],
       onRecipe: (recipe) => openRecipe(recipe, meal),
+      onMeal: (saved) => openMeal(saved, meal),
       onPick: async (food, grams, chosenMeal) => {
         const result = await API.nutrition.addEntry({
           date,
@@ -163,6 +182,64 @@ const NutritionPage = (() => {
         </div>
       </form>`);
     return dialog;
+  }
+
+  // ---------- COPIE ET REPAS FAVORIS ----------
+  const itemsHtml = (items) => html`
+    <ul class="ingredients">
+      ${items.map((i) => html`<li><span>${i.food_name}</span><span>${num(i.quantity)} ${i.unit}</span><span>${num(i.calories)} kcal</span></li>`)}
+    </ul>`;
+
+  const mealSelect = (current, first = '') => html`
+    <label class="field">Repas
+      <select name="meal">${first}${FoodPicker.MEALS.map(([id, label]) => html`<option value="${id}" ${id === current ? html`selected` : ''}>${label}</option>`)}</select>
+    </label>`;
+
+  function openMeal(meal, chosen) {
+    UI.modal(meal.name, html`
+      ${itemsHtml(meal.items)}
+      <form class="stack" data-submit="meal:add">
+        <input type="hidden" name="id" value="${meal.id}">
+        <div class="nutrition-preview">${FoodPicker.previewHtml(meal)}</div>
+        ${mealSelect(chosen || FoodPicker.currentMeal())}
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-danger" data-act="meal:remove" data-id="${meal.id}">Supprimer</button>
+          <button type="submit" class="btn btn-primary">Ajouter au journal</button>
+        </div>
+      </form>`);
+  }
+
+  function keepMeal(meal, label) {
+    UI.modal('Garder ce repas', html`
+      <form class="stack" data-submit="meal:save">
+        <input type="hidden" name="meal_type" value="${meal}">
+        <label class="field">Nom du repas<input type="text" name="name" required maxlength="255" value="${label}"></label>
+        <p class="muted">Tu pourras l'ajouter en un geste depuis la recherche d'aliments.</p>
+        <button type="submit" class="btn btn-primary btn-block">Garder en favori</button>
+      </form>`);
+  }
+
+  function copyDay() {
+    const dialog = UI.modal('Copier un autre jour', html`
+      <form class="stack" data-submit="journal:save-copy">
+        <div class="field-row">
+          <label class="field">Jour à copier<input type="date" name="from" required value="${UI.addDays(date, -1)}"></label>
+          ${mealSelect('', html`<option value="">Toute la journée</option>`)}
+        </div>
+        <div class="copy-preview" aria-live="polite"></div>
+        <button type="submit" class="btn btn-primary btn-block">Ajouter au journal</button>
+      </form>`);
+    const form = dialog.querySelector('form');
+    const preview = async () => {
+      const [from, meal] = [form.from.value, form.meal.value];
+      const day = from ? await API.nutrition.entries(from).catch(() => null) : null;
+      if (from !== form.from.value || meal !== form.meal.value) return;
+      const entries = day ? day.entries.filter((e) => !meal || e.meal_type === meal).reverse() : [];
+      form.querySelector('[type="submit"]').disabled = !entries.length || from === date;
+      UI.setHtml(form.querySelector('.copy-preview'), entries.length ? itemsHtml(entries) : html`<p class="muted">Rien dans le journal ce jour-là.</p>`);
+    };
+    form.addEventListener('change', preview);
+    preview();
   }
 
   // ---------- RECETTES ----------
@@ -222,6 +299,13 @@ const NutritionPage = (() => {
   const redrawDraft = () => UI.setHtml(draft.dialog.querySelector('.draft'), draftHtml());
 
   // ---------- OBJECTIFS ----------
+  async function saveGoals(goals) {
+    await API.nutrition.setGoals(goals);
+    UI.closeAllModals();
+    toast('Objectifs enregistrés');
+    return App.refresh();
+  }
+
   async function editGoals() {
     const goal = (state && state.goal) || {};
     const field = (label, name, value) => html`
@@ -229,6 +313,7 @@ const NutritionPage = (() => {
     const dialog = UI.modal('Objectifs du jour', html`
       <button type="button" class="btn btn-block" data-calc>${icon('sliders')} Calculer mes besoins</button>
       <form class="stack" data-submit="goals:save">
+        <input type="hidden" name="weight_kg" value="${goal.weight_kg}">
         ${field('Calories (kcal)', 'calories', goal.calories)}
         <div class="field-row field-row-3">
           ${field('Protéines (g)', 'proteins', goal.proteins)}
@@ -242,6 +327,8 @@ const NutritionPage = (() => {
         for (const [key, value] of Object.entries(result)) dialog.querySelector(`[name="${key}"]`).value = value;
       });
     });
+    // Un nombre retouché à la main ne vient plus du calcul
+    dialog.querySelector('form').addEventListener('input', () => { dialog.querySelector('[name="weight_kg"]').value = ''; });
   }
 
   on({
@@ -265,6 +352,35 @@ const NutritionPage = (() => {
       const result = await API.nutrition.removeEntry(editing.id);
       UI.closeAllModals();
       saved(result, `${editing.food_name} retiré`);
+      return App.refresh();
+    },
+
+    'journal:copy': () => copyDay(),
+    'journal:save-copy': async ({ from, meal }) => {
+      const result = await API.meals.copy({ from, to: date, meal_type: meal || null });
+      UI.closeAllModals();
+      saved(result, `${result.count} aliment${result.count > 1 ? 's' : ''} copié${result.count > 1 ? 's' : ''}`);
+      return App.refresh();
+    },
+    'meal:open': ({ id }) => openMeal(state.meals.find((m) => m.id === Number(id))),
+    'meal:keep': ({ meal, label }) => keepMeal(meal, label),
+    'meal:save': async ({ name, meal_type }) => {
+      await API.meals.create({ name, date, meal_type: meal_type || null });
+      UI.closeAllModals();
+      toast(`${name} gardé en favori`);
+      return App.refresh();
+    },
+    'meal:add': async ({ id, meal }) => {
+      const result = await API.meals.add(id, { date, meal_type: meal });
+      UI.closeAllModals();
+      saved(result, 'Repas ajouté au journal');
+      return App.refresh();
+    },
+    'meal:remove': async ({ id }) => {
+      if (!(await UI.confirm('Supprimer ce favori ?', 'Les repas déjà enregistrés dans ton journal ne changent pas.', 'Supprimer'))) return;
+      await API.meals.remove(id);
+      UI.closeAllModals();
+      toast('Favori supprimé');
       return App.refresh();
     },
 
@@ -318,12 +434,17 @@ const NutritionPage = (() => {
     },
 
     'goals:edit': () => editGoals(),
-    'goals:save': async (data) => {
-      await API.nutrition.setGoals(Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value) || 0])));
-      UI.closeAllModals();
-      toast('Objectifs enregistrés');
-      return App.refresh();
-    },
+    'goals:calculate': () => CalorieCalculator.open(async (goals) => {
+      try {
+        await saveGoals(goals);
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    }),
+    'goals:save': ({ weight_kg, ...data }) => saveGoals({
+      ...Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value) || 0])),
+      weight_kg: parse(weight_kg)
+    }),
 
     'water:add': async ({ ml, date: day }) => {
       saved(await API.nutrition.addWater({ amount_ml: Number(ml), date: day }), `${ml} ml ajoutés`);

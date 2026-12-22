@@ -5,6 +5,8 @@
    ============================================ */
 const app = require('./app');
 const db = require('./db');
+const reminders = require('./reminders');
+const backup = require('./backup');
 
 const DEFAULT_PORT = parseInt(process.env.PORT || '3000', 10);
 
@@ -44,6 +46,8 @@ async function startServer() {
 
   try {
     await listenWithFallback(DEFAULT_PORT);
+    reminders.start();
+    backup.start();
   } catch (err) {
     console.error('❌ Impossible de démarrer le serveur :', err.message);
     process.exit(1);

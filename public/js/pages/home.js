@@ -125,7 +125,7 @@ const HomePage = (() => {
               <button type="button" class="btn btn-small" data-act="home:add-food">${icon('plus')} Ajouter</button>
             </div>
             ${UI.daySummary(totals, goal)}
-            ${goal && goal.calories > 0 ? '' : html`<a class="btn btn-block" href="#/alimentation">Définir mes objectifs</a>`}
+            ${goal && goal.calories > 0 ? '' : html`<button type="button" class="btn btn-block" data-act="goals:calculate">Calculer mes objectifs</button>`}
             ${entries.length ? html`
               <ul class="rows">
                 ${entries.slice(0, 4).map((e) => html`

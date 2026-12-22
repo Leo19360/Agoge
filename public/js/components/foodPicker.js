@@ -8,9 +8,10 @@
 const FoodPicker = (() => {
   const { html, icon, num, parse, on } = UI;
 
-  let options = {};     // { title, action, meal, recipes, onPick, onRecipe }
+  let options = {};     // { title, action, meal, recipes, meals, onPick, onRecipe, onMeal }
   let foods = [];       // aliments actuellement listés
   let recipes = [];
+  let meals = [];       // repas favoris
   let selected = null;
   let dialog = null;
   let requestId = 0;
@@ -68,10 +69,23 @@ const FoodPicker = (() => {
       <span class="row-value"><b>${num(recipe.calories)}</b><small>kcal</small></span>
     </button></li>`;
 
-  const matches = (recipe, query) => {
-    const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return plain(recipe.name).includes(plain(query.trim()));
-  };
+  const mealRow = (meal, action) => html`
+    <li><button type="button" class="row" data-act="${action}" data-id="${meal.id}">
+      ${thumb('', 'star')}
+      <span class="row-main">
+        <span class="row-title">${meal.name}</span>
+        <span class="row-sub">${meal.items.map((item) => item.food_name).join(', ')}</span>
+      </span>
+      <span class="row-value"><b>${num(meal.calories)}</b><small>kcal</small></span>
+    </button></li>`;
+
+  const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const matching = (list, query) => list.filter((item) => plain(item.name).includes(plain(query.trim())));
+
+  const mealsHtml = (list) => (list.length
+    ? html`<h3>Repas favoris</h3><ul class="rows">${list.map((meal) => mealRow(meal, 'food:meal'))}</ul>` : '');
+  const recipesHtml = (list) => (list.length
+    ? html`<h3>Recettes</h3><ul class="rows">${list.map(recipeRow)}</ul>` : '');
 
   function show(content) {
     const box = dialog && dialog.querySelector('.picker-results');
@@ -85,9 +99,10 @@ const FoodPicker = (() => {
     // Une recette du journal se rajoute depuis la liste des recettes
     foods = recent.filter((food) => food.source !== 'recipe');
     show(html`
+      ${mealsHtml(meals)}
       ${foods.length ? html`<h3>Récents</h3><ul class="rows">${foods.map(foodRow)}</ul>` : ''}
-      ${recipes.length ? html`<h3>Recettes</h3><ul class="rows">${recipes.map(recipeRow)}</ul>` : ''}
-      ${foods.length || recipes.length ? '' : html`<p class="muted">Cherche un aliment, par exemple « riz » ou « poulet ».</p>`}`);
+      ${recipesHtml(recipes)}
+      ${foods.length || recipes.length || meals.length ? '' : html`<p class="muted">Cherche un aliment, par exemple « riz » ou « poulet ».</p>`}`);
   }
 
   async function search(query, full) {
@@ -102,12 +117,14 @@ const FoodPicker = (() => {
     }
     if (id !== requestId) return;
     foods = result.foods;
-    const foundRecipes = recipes.filter((recipe) => matches(recipe, query));
-    const nothing = !foods.length && !foundRecipes.length;
+    const foundRecipes = matching(recipes, query);
+    const foundMeals = matching(meals, query);
+    const nothing = !foods.length && !foundRecipes.length && !foundMeals.length;
     show(html`
       ${result.remote === 'unavailable' ? html`<p class="note">${icon('warning')} Open Food Facts ne répond pas. Voici les aliments d'Agoge.</p>` : ''}
       ${foods.length ? html`<ul class="rows">${foods.map(foodRow)}</ul>` : ''}
-      ${foundRecipes.length ? html`<h3>Recettes</h3><ul class="rows">${foundRecipes.map(recipeRow)}</ul>` : ''}
+      ${mealsHtml(foundMeals)}
+      ${recipesHtml(foundRecipes)}
       ${nothing ? html`<p class="muted">${full ? `Aucun aliment trouvé pour « ${query} ».` : 'Rien dans les aliments de base.'}</p>` : ''}
       ${full && result.remote !== 'unavailable' ? '' : html`<button type="button" class="btn btn-block" data-act="food:search-all">${icon('magnify')} ${full ? 'Réessayer' : 'Chercher aussi les produits du commerce'}</button>`}
       ${full ? html`<button type="button" class="btn btn-block" data-act="food:manual">Saisir les valeurs à la main</button>` : ''}`);
@@ -176,12 +193,45 @@ const FoodPicker = (() => {
   }
 
   // ---------- CODE-BARRES ----------
+  const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+  let detectorReady = null;
+
+  // Le lecteur du navigateur s'il existe (Android, Mac), sinon celui d'Agoge (iPhone, Windows, Firefox)
+  async function createDetector() {
+    if ('BarcodeDetector' in window) {
+      const supported = await window.BarcodeDetector.getSupportedFormats().catch(() => []);
+      if (supported.includes('ean_13')) return new window.BarcodeDetector({ formats: FORMATS.filter((f) => supported.includes(f)) });
+    }
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/scanner/barcode-detector.js';
+      script.onload = resolve;
+      script.onerror = () => { script.remove(); reject(new Error('Lecteur de codes-barres indisponible')); };
+      document.head.append(script);
+    });
+    const { BarcodeDetector, prepareZXingModule } = window.BarcodeDetectionAPI;
+    prepareZXingModule({ overrides: { locateFile: (file, prefix) => (file.endsWith('.wasm') ? `/vendor/scanner/${file}` : prefix + file) } });
+    return new BarcodeDetector({ formats: FORMATS });
+  }
+
+  function getDetector() {
+    detectorReady = detectorReady || createDetector().catch((e) => { detectorReady = null; throw e; });
+    return detectorReady;
+  }
+
+  function cameraProblem(error) {
+    if (!window.isSecureContext) return "La caméra ne marche que si l'adresse du site commence par https.";
+    if (error && error.name === 'NotAllowedError') return 'Autorise la caméra dans les réglages du navigateur pour scanner.';
+    if (error && error.name === 'NotFoundError') return 'Aucune caméra trouvée sur cet appareil.';
+    return 'La caméra ne répond pas.';
+  }
+
   async function scan() {
-    const canScan = 'BarcodeDetector' in window && navigator.mediaDevices;
     let stream = null;
     let active = true;
     const sheet = UI.modal('Code-barres', html`
-      ${canScan ? html`<div class="scanner"><video playsinline muted></video><span></span></div>` : ''}
+      <div class="scanner" hidden><video playsinline muted></video><span></span></div>
+      <p class="note" hidden></p>
       <form class="stack" data-submit="food:barcode">
         <label class="field">Chiffres sous le code-barres
           <input type="text" name="code" inputmode="numeric" pattern="[0-9 ]{6,20}" required placeholder="3017620422003">
@@ -193,19 +243,29 @@ const FoodPicker = (() => {
         if (stream) stream.getTracks().forEach((track) => track.stop());
       }
     });
-    if (!canScan) return;
-
-    const video = sheet.querySelector('video');
+    const box = sheet.querySelector('.scanner');
+    const video = box.querySelector('video');
+    let detector;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      if (!navigator.mediaDevices) throw new Error('Caméra indisponible');
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
       if (!active) return stream.getTracks().forEach((track) => track.stop());
+      box.hidden = false;
       video.srcObject = stream;
       await video.play();
+      detector = await getDetector();
     } catch (e) {
-      sheet.querySelector('.scanner').remove();
+      if (!active) return;
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      console.warn('Scan impossible :', e.message);
+      box.hidden = true;
+      const note = sheet.querySelector('.note');
+      UI.setHtml(note, html`${icon('camera')} <span>${cameraProblem(e)} Tu peux taper le numéro.</span>`);
+      note.hidden = false;
       return;
     }
-    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
     while (active) {
       const codes = await detector.detect(video).catch(() => []);
       if (active && codes.length) {
@@ -229,8 +289,8 @@ const FoodPicker = (() => {
 
   // ---------- OUVERTURE ----------
   function open(config) {
-    options = { action: 'Ajouter', recipes: [], ...config };
-    recipes = options.recipes;
+    options = { action: 'Ajouter', recipes: [], meals: [], ...config };
+    ({ recipes, meals } = options);
     foods = [];
     dialog = UI.modal(options.title, html`
       <form class="search" data-submit="food:search" role="search">
@@ -254,6 +314,7 @@ const FoodPicker = (() => {
     'food:search-all': () => search(query(), true),
     'food:choose': ({ index }) => choose(foods[Number(index)]),
     'food:recipe': ({ id }) => options.onRecipe(recipes.find((r) => r.id === Number(id))),
+    'food:meal': ({ id }) => options.onMeal(meals.find((m) => m.id === Number(id))),
     'food:portion': ({ grams }, el) => {
       const sheet = el.closest('dialog');
       sheet.querySelector('[name="grams"]').value = grams;
@@ -273,7 +334,7 @@ const FoodPicker = (() => {
     'food:barcode': (data, form) => loadBarcode(data.code, form.closest('dialog'))
   });
 
-  return { open, scale, previewHtml, thumb, currentMeal, MEALS };
+  return { open, scale, previewHtml, thumb, mealRow, currentMeal, MEALS };
 })();
 
 window.FoodPicker = FoodPicker;

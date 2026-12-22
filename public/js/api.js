@@ -21,7 +21,7 @@ const API = (() => {
     constructor(message, status) { super(message); this.status = status; }
   }
 
-  async function send(path, { method = 'GET', body } = {}) {
+  async function send(path, { method = 'GET', body, as } = {}) {
     const headers = {};
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -33,6 +33,7 @@ const API = (() => {
     } catch (e) {
       throw new ApiError('Pas de connexion au serveur', 0);
     }
+    if (res.ok && as === 'blob') return res.blob();
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
     if (res.status === 401 && token) {
@@ -104,12 +105,19 @@ const API = (() => {
     login: (data) => authenticate('/api/auth/login', data),
     register: (data) => authenticate('/api/auth/register', data),
     profile: () => get('/api/auth/profile'),
+    authOptions: () => send('/api/auth/options'),
+    forgotPassword: (email) => send('/api/auth/forgot', { method: 'POST', body: { email } }),
+    resetPassword: (token, password) => authenticate('/api/auth/reset', { token, password }),
+    // Les autres appareils sont déconnectés ; celui-ci reçoit un nouveau jeton
+    changePassword: async (data) => setToken((await send('/api/auth/password', { method: 'PUT', body: data })).token),
     updateProfile: (data) => send('/api/auth/profile', { method: 'PUT', body: data }),
+    exportFile: (name) => send(`/api/export/${name}`, { as: 'blob' }),
 
     sessions: {
       list: () => get('/api/sessions'),
       get: (id) => get(`/api/sessions/${id}`),
       library: () => get('/api/sessions/library'),
+      progress: () => get('/api/sessions/progress'),
       create: (data) => send('/api/sessions', { method: 'POST', body: data }),
       update: (id, data) => send(`/api/sessions/${id}`, { method: 'PUT', body: data }),
       remove: (id) => send(`/api/sessions/${id}`, { method: 'DELETE' }),
@@ -138,6 +146,22 @@ const API = (() => {
       addWater: (data) => write('POST', '/api/nutrition/water', data),
       removeWater: (id) => write('DELETE', `/api/nutrition/water/${id}`),
       setWaterGoal: (goal_ml) => send('/api/nutrition/water-goal', { method: 'PUT', body: { goal_ml } })
+    },
+
+    meals: {
+      list: () => get('/api/meals'),
+      create: (data) => send('/api/meals', { method: 'POST', body: data }),
+      remove: (id) => send(`/api/meals/${id}`, { method: 'DELETE' }),
+      add: (id, data) => write('POST', `/api/meals/${id}/add`, data),
+      copy: (data) => write('POST', '/api/meals/copy', data)
+    },
+
+    reminders: {
+      get: () => send('/api/reminders'),
+      save: (data) => send('/api/reminders', { method: 'PUT', body: data }),
+      subscribe: ({ endpoint, keys }) => send('/api/reminders/subscribe', { method: 'POST', body: { endpoint, keys } }),
+      unsubscribe: (endpoint) => send('/api/reminders/unsubscribe', { method: 'POST', body: { endpoint } }),
+      test: () => send('/api/reminders/test', { method: 'POST', body: {} })
     },
 
     body: {

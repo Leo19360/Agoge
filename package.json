@@ -7,7 +7,11 @@
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "test": "node --test",
-    "icons": "node scripts/generate-icons.js"
+    "icons": "node scripts/generate-icons.js",
+    "scanner": "node scripts/copy-scanner.js",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore-backup.js",
+    "reset-password": "node scripts/reset-password.js"
   },
   "keywords": [
     "halterophilie",
@@ -29,9 +33,12 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.1",
     "mysql2": "^3.23.2",
-    "serverless-http": "^3.2.0"
+    "nodemailer": "^10.6.10",
+    "serverless-http": "^3.2.0",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "barcode-detector": "^3.2.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-icons": "^5.7.0"

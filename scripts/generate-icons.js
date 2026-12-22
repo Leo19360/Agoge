@@ -4,6 +4,9 @@ const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const {
   FaAppleWhole,
+  FaBell,
+  FaDownload,
+  FaStar,
   FaArrowLeft,
   FaArrowRight,
   FaArrowsRotate,
@@ -56,6 +59,7 @@ const ICONS = {
   arrowRight: FaArrowRight,
   arrowsRotate: FaArrowsRotate,
   bed: FaBed,
+  bell: FaBell,
   bowlFood: FaBowlFood,
   bottleWater: FaBottleWater,
   bread: FaBreadSlice,
@@ -67,6 +71,7 @@ const ICONS = {
   close: FaXmark,
   clipboard: FaClipboardList,
   clapping: FaHandsClapping,
+  download: FaDownload,
   dumbbell: FaDumbbell,
   edit: FaPenToSquare,
   error: FaCircleExclamation,
@@ -88,6 +93,7 @@ const ICONS = {
   seedling: FaSeedling,
   signal: FaSignal,
   sliders: FaSliders,
+  star: FaStar,
   stopwatch: FaStopwatch,
   trash: FaTrashCan,
   warning: FaTriangleExclamation,

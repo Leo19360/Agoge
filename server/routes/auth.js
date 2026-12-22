@@ -6,6 +6,8 @@ const { body, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const { getEnv, isProduction } = require('../config');
 const validators = require('../validators');
+const passwords = require('../passwords');
+const mailer = require('../mailer');
 
 const router = express.Router();
 
@@ -35,8 +37,17 @@ const authLimiter = rateLimit({
   message: { error: 'Trop de tentatives, réessaie plus tard' }
 });
 
+// Chaque demande de lien peut envoyer un e-mail : toutes comptent, même réussies
+const resetLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Trop de demandes, réessaie dans une heure' }
+});
+
 function signToken(user) {
-  return jwt.sign({ id: user.id, email: user.email }, getSecret(), { expiresIn: '30d' });
+  return jwt.sign({ id: user.id, email: user.email, v: Number(user.token_version) || 0 }, getSecret(), { expiresIn: '30d' });
 }
 
 // Nettoie l'utilisateur avant envoi au client (jamais le hash)
@@ -44,19 +55,12 @@ function cleanUser(user) {
   if (!user) return null;
   const u = { ...user };
   delete u.password_hash;
+  delete u.token_version;
   delete u.photo_data;
   if (u.photo_mime) {
     // photo peut être transmise ailleurs ; on conserve le mime pour l'upload
   }
   return u;
-}
-
-// Force du mot de passe : 8+ caractères, 1 lettre, 1 chiffre
-function passwordPolicyOk(pw) {
-  if (!pw || pw.length < 8) return false;
-  if (!/[A-Za-z]/.test(pw)) return false;
-  if (!/[0-9]/.test(pw)) return false;
-  return true;
 }
 
 // Validation des champs optionnels
@@ -78,21 +82,13 @@ router.post('/register', authLimiter, [
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password, password_confirm, name, first_name, birth_date, sex, age, height, weight, goal } = req.body;
-  const normalizedPassword = String(password || '').trim();
-  const confirmedPassword = String(password_confirm === undefined ? password : password_confirm || '').trim();
-
-  // Le rate limiter `authLimiter` est appliqué en tant que middleware sur la route.
-  // Ne pas appeler `rateLimit()` ici (c'était une fausse vérification qui renvoyait 429).
-
   if (!email || !password || !name) {
     return res.status(400).json({ error: 'Email, mot de passe et nom sont requis' });
   }
-  if (normalizedPassword !== confirmedPassword) {
+  if (password_confirm !== undefined && password !== password_confirm) {
     return res.status(400).json({ error: 'Les mots de passe ne correspondent pas' });
   }
-  if (!passwordPolicyOk(normalizedPassword)) {
-    return res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre' });
-  }
+  if (!passwords.isStrong(password)) return res.status(400).json({ error: passwords.POLICY_MESSAGE });
   try {
     const exists = await db.get('SELECT id FROM users WHERE email = ?', email.toLowerCase());
     if (exists) {
@@ -104,7 +100,7 @@ router.post('/register', authLimiter, [
     const validHeight = validateOptionalInt(height, 100, 250);
     const validSex = ['male', 'female', 'M', 'F', 'homme', 'femme', null, undefined, ''].includes(sex) ? (sex || null) : null;
 
-    const hash = bcrypt.hashSync(normalizedPassword, 10);
+    const hash = await passwords.hash(password);
     const info = await db.run(
       `INSERT INTO users (email, password_hash, name, first_name, birth_date, sex, age, height, goal)
        VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -120,7 +116,7 @@ router.post('/register', authLimiter, [
     const user = await db.get('SELECT * FROM users WHERE id = ?', info.lastInsertRowid);
     res.status(201).json({ token: signToken(user), user: cleanUser(user) });
   } catch (e) {
-    console.error('❌ Erreur login:', e);
+    console.error('❌ Erreur inscription:', e);
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
@@ -134,15 +130,12 @@ router.post('/login', authLimiter, [
   if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password } = req.body;
 
-  // Le rate limiter `authLimiter` est appliqué en tant que middleware sur la route.
-  // Ne pas appeler `rateLimit()` ici.
-
   if (!email || !password) {
     return res.status(400).json({ error: 'Email et mot de passe requis' });
   }
   try {
     const user = await db.get('SELECT * FROM users WHERE email = ?', email.toLowerCase());
-    if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    if (!user || !(await bcrypt.compare(String(password), user.password_hash))) {
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
     }
     res.json({ token: signToken(user), user: cleanUser(user) });
@@ -152,19 +145,82 @@ router.post('/login', authLimiter, [
   }
 });
 
-// Middleware d'authentification
-function authMiddleware(req, res, next) {
+// Middleware d'authentification : jeton valide, et mot de passe inchangé depuis sa création
+async function authMiddleware(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Non authentifié' });
+  let decoded;
   try {
-    const decoded = jwt.verify(token, getSecret());
-    req.userId = decoded.id;
-    next();
+    decoded = jwt.verify(token, getSecret());
   } catch (e) {
     return res.status(401).json({ error: 'Token invalide ou expiré' });
   }
+  try {
+    const user = await db.get('SELECT token_version FROM users WHERE id = ?', decoded.id);
+    if (!user || Number(user.token_version) !== (decoded.v || 0)) {
+      return res.status(401).json({ error: 'Session expirée' });
+    }
+  } catch (e) {
+    return res.status(500).json({ error: 'Erreur serveur' });
+  }
+  req.userId = decoded.id;
+  next();
 }
+
+// ---------- MOT DE PASSE ----------
+// L'écran de connexion ne propose la récupération que si le serveur peut envoyer un e-mail
+router.get('/options', (req, res) => res.json({ password_reset: mailer.isConfigured() }));
+
+// Changer son mot de passe en étant connecté
+router.put('/password', authMiddleware, authLimiter, async (req, res) => {
+  const { current_password, password } = req.body;
+  try {
+    const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
+    // 400 et non 401 : la session reste valable, seul le mot de passe tapé est faux
+    if (!(await bcrypt.compare(String(current_password || ''), user.password_hash))) {
+      return res.status(400).json({ error: 'Mot de passe actuel incorrect' });
+    }
+    if (!passwords.isStrong(password)) return res.status(400).json({ error: passwords.POLICY_MESSAGE });
+    await passwords.change(user.id, password);
+    res.json({ token: signToken({ ...user, token_version: Number(user.token_version) + 1 }) });
+  } catch (e) {
+    console.error('❌ Erreur mot de passe:', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
+// Demander un lien. La réponse est la même que le compte existe ou non.
+router.post('/forgot', resetLimiter, [body('email').isEmail().normalizeEmail()], async (req, res) => {
+  if (!mailer.isConfigured()) {
+    return res.status(503).json({ error: "L'envoi d'e-mails n'est pas configuré sur ce serveur" });
+  }
+  if (!validationResult(req).isEmpty()) return res.status(400).json({ error: 'Email : valeur invalide' });
+  res.json({ success: true });
+  // Après la réponse : sa durée ne révèle pas si le compte existe
+  try {
+    const user = await db.get('SELECT * FROM users WHERE email = ?', req.body.email.toLowerCase());
+    if (user) await mailer.sendPasswordReset(user, await passwords.createResetToken(user.id));
+  } catch (e) {
+    console.error('❌ E-mail de réinitialisation non envoyé :', e.message);
+  }
+});
+
+// Choisir un nouveau mot de passe avec le lien reçu
+router.post('/reset', authLimiter, async (req, res) => {
+  const { token, password } = req.body;
+  if (!passwords.isStrong(password)) return res.status(400).json({ error: passwords.POLICY_MESSAGE });
+  try {
+    const userId = await passwords.consumeResetToken(token);
+    if (!userId) return res.status(400).json({ error: 'Ce lien a expiré ou a déjà servi. Demande un nouveau lien.' });
+    await passwords.change(userId, password);
+    const user = await db.get('SELECT * FROM users WHERE id = ?', userId);
+    res.json({ token: signToken(user), user: cleanUser(user) });
+  } catch (e) {
+    console.error('❌ Erreur réinitialisation:', e);
+    res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
 
 // Calcule l'IMC depuis la taille et le dernier poids
 async function computeImc(userId, user) {
@@ -176,21 +232,10 @@ async function computeImc(userId, user) {
   return Math.round((w / (hM * hM)) * 10) / 10;
 }
 
-// Estimation du métabolisme de base (Mifflin-St Jeor) + objectif calorique
-function estimateTargetCalories(user) {
-  if (!user || !user.weight) return null;
-  const kg = Number(user.weight);
-  const cm = Number(user.height) || 170;
-  const age = Number(user.age);
-  if (!kg || !cm || !age) return null;
-  const isMale = user.sex === 'male' || user.sex === 'M' || user.sex === 'homme' || user.sex === 'Homme';
-  let bmr = 10 * kg + 6.25 * cm - 5 * age;
-  bmr += isMale ? 5 : -161;
-  const factor = user.goal === 'prise_masse' ? 1.15 : user.goal === 'seche' ? 1.12 : user.goal === 'force' ? 1.15 : 1.12;
-  return Math.round(bmr * factor);
-}
+// Niveaux d'activité du calculateur d'objectifs
+const ACTIVITY_LEVELS = ['1.2', '1.375', '1.55', '1.725', '1.9'];
 
-// Profil (avec IMC, objectif calorique estimé, photo)
+// Profil (avec IMC, objectifs, photo)
 router.get('/profile', authMiddleware, async (req, res) => {
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
@@ -204,10 +249,6 @@ router.get('/profile', authMiddleware, async (req, res) => {
     }
     profile.imc = imc;
     profile.current_weight = lastWeight ? Number(lastWeight.weight) : null;
-    profile.estimated_calories = estimateTargetCalories({
-      ...user,
-      weight: lastWeight ? Number(lastWeight.weight) : null
-    });
     profile.goals = goals || null;
     res.json(profile);
   } catch (e) {
@@ -217,7 +258,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
 
 // Mise à jour du profil (texte + photo base64 optionnelle)
 router.put('/profile', authMiddleware, async (req, res) => {
-  const { name, first_name, birth_date, sex, age, height, goal, photo, theme } = req.body;
+  const { name, first_name, birth_date, sex, age, height, goal, photo, theme, activity } = req.body;
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
     if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
@@ -228,9 +269,10 @@ router.put('/profile', authMiddleware, async (req, res) => {
     const validSex = (sex !== undefined && sex !== null) ? (['male', 'female', 'M', 'F', 'homme', 'femme', null, ''].includes(sex) ? (sex || null) : user.sex) : user.sex;
 
     await db.run(
-      `UPDATE users SET name = ?, first_name = ?, birth_date = ?, sex = ?, age = ?, height = ?, goal = ?, theme = ? WHERE id = ?`,
+      `UPDATE users SET name = ?, first_name = ?, birth_date = ?, sex = ?, age = ?, height = ?, goal = ?, theme = ?, activity = ? WHERE id = ?`,
       name ?? user.name, first_name ?? user.first_name, birth_date ?? user.birth_date, validSex,
-      validAge, validHeight, goal ?? user.goal, theme ?? user.theme, req.userId
+      validAge, validHeight, goal ?? user.goal, theme ?? user.theme,
+      ACTIVITY_LEVELS.includes(activity) ? activity : user.activity, req.userId
     );
     // Photo de profil optionnelle (data URL ou null pour supprimer)
     if (photo !== undefined) {

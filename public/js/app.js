@@ -1,6 +1,6 @@
 /* ============================================
    AGOGE - Démarrage, connexion et navigation
-   Adresses : #/accueil, #/seances, #/seances/12, #/alimentation, #/physique, #/profil
+   Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil
    ============================================ */
 const App = (() => {
   const { on, toast } = UI;
@@ -9,6 +9,7 @@ const App = (() => {
   const ROUTES = {
     accueil: () => HomePage.render(),
     seances: (id) => (id ? SessionsPage.open(id) : SessionsPage.render()),
+    progression: () => SessionsPage.renderProgress(),
     alimentation: () => NutritionPage.render(),
     physique: () => BodyPage.render(),
     profil: () => ProfilePage.render()
@@ -23,8 +24,9 @@ const App = (() => {
     if ($('app').hidden) return;
     UI.closeAllModals();
     const { name, param } = currentRoute();
+    const section = name === 'progression' ? 'seances' : name;
     document.querySelectorAll('.nav a').forEach((link) => {
-      if (link.hash === `#/${name}`) link.setAttribute('aria-current', 'page');
+      if (link.hash === `#/${section}`) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     ROUTES[name](param && Number(param));
@@ -42,12 +44,22 @@ const App = (() => {
   }
 
   // ---------- CONNEXION ----------
+  const AUTH_FORMS = ['login', 'register', 'forgot', 'reset'];
+  const resetToken = () => (location.hash.match(/^#\/mot-de-passe\/([0-9a-f]{64})$/) || [])[1];
+
+  function showAuthForm(name) {
+    for (const form of AUTH_FORMS) $(`${form}-form`).hidden = form !== name;
+    if (name === 'login' && resetToken()) history.replaceState(null, '', '/');
+  }
+
   function showAuth() {
     UI.closeAllModals();
     UI.resetView();
     SessionsPage.stopRest();
     $('app').hidden = true;
     $('auth-screen').hidden = false;
+    showAuthForm(resetToken() ? 'reset' : 'login');
+    API.authOptions().then((options) => { $('forgot-link').hidden = !options.password_reset; }).catch(() => {});
   }
 
   function showApp(user) {
@@ -56,14 +68,16 @@ const App = (() => {
     $('app').hidden = false;
     renderRoute();
     sync();
+    Reminders.sync().catch(() => {});
+  }
+
+  function checkPasswords(data) {
+    if (data.password !== data.password_confirm) throw new Error('Les mots de passe ne correspondent pas');
   }
 
   function setupAuth() {
     document.querySelectorAll('[data-auth]').forEach((button) => {
-      button.addEventListener('click', () => {
-        $('login-form').hidden = button.dataset.auth !== 'login';
-        $('register-form').hidden = button.dataset.auth !== 'register';
-      });
+      button.addEventListener('click', () => showAuthForm(button.dataset.auth));
     });
 
     const bind = (form, action) => form.addEventListener('submit', async (event) => {
@@ -75,7 +89,7 @@ const App = (() => {
       try {
         const user = await action(Object.fromEntries(new FormData(form)));
         form.reset();
-        showApp(user);
+        if (user) showApp(user);
       } catch (e) {
         error.textContent = e.message;
         error.hidden = false;
@@ -85,8 +99,21 @@ const App = (() => {
 
     bind($('login-form'), (data) => API.login(data));
     bind($('register-form'), (data) => {
-      if (data.password !== data.password_confirm) throw new Error('Les mots de passe ne correspondent pas');
+      checkPasswords(data);
       return API.register(data);
+    });
+    bind($('forgot-form'), async ({ email }) => {
+      await API.forgotPassword(email);
+      const message = $('forgot-form').querySelector('.form-ok');
+      message.textContent = `Si un compte existe pour ${email}, le lien arrive dans quelques minutes. Regarde aussi dans tes spams.`;
+      message.hidden = false;
+    });
+    bind($('reset-form'), async (data) => {
+      checkPasswords(data);
+      const user = await API.resetPassword(resetToken(), data.password);
+      history.replaceState(null, '', '/');
+      toast('Mot de passe changé');
+      return user;
     });
   }
 
@@ -108,7 +135,7 @@ const App = (() => {
   // ---------- DÉMARRAGE ----------
   async function init() {
     setupAuth();
-    window.addEventListener('hashchange', renderRoute);
+    window.addEventListener('hashchange', () => (resetToken() ? showAuth() : renderRoute()));
     window.addEventListener('agoge:logout', showAuth);
     window.addEventListener('online', updateOnlineState);
     window.addEventListener('offline', updateOnlineState);
@@ -121,7 +148,7 @@ const App = (() => {
     const shortcut = new URLSearchParams(location.search).get('route');
     if (ROUTES[shortcut]) history.replaceState(null, '', `/#/${shortcut}`);
 
-    if (!API.getToken()) return showAuth();
+    if (!API.getToken() || resetToken()) return showAuth();
     try {
       showApp(await API.profile());
     } catch (e) {

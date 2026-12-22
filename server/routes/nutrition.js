@@ -32,12 +32,10 @@ async function totalsForDate(userId, date) {
 // D'où vient l'aliment du journal, pour pouvoir le retrouver et le rajouter
 const FOOD_SOURCES = ['generic', 'local', 'off', 'recipe', 'manual'];
 
-// Types de repas autorisés
-const MEAL_TYPES = ['petit_dejeuner', 'dejeuner', 'collation', 'diner'];
 function normalizeMealType(mt) {
   if (!mt) return null;
   const v = String(mt).toLowerCase().replace(/-/g, '_');
-  return MEAL_TYPES.includes(v) ? v : null;
+  return validators.MEAL_TYPES.includes(v) ? v : null;
 }
 
 // Repas d'une date
@@ -49,7 +47,8 @@ router.get('/entries', [ query('date').optional().isISO8601() ], async (req, res
     const entries = await db.all('SELECT * FROM food_entries WHERE user_id = ? AND date = ? ORDER BY id DESC', req.userId, date);
     const totals = await totalsForDate(req.userId, date);
     const goal = await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId);
-    res.json({ date, entries, totals, goal: goal || null });
+    const weighing = await db.get('SELECT weight FROM weight_entries WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 1', req.userId);
+    res.json({ date, entries, totals, goal: goal || null, current_weight: weighing ? Number(weighing.weight) : null });
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
   }
@@ -169,25 +168,28 @@ router.put('/goals', [
   body('calories').isFloat({ min: 0 }),
   body('proteins').optional().isFloat({ min: 0 }),
   body('carbs').optional().isFloat({ min: 0 }),
-  body('fats').optional().isFloat({ min: 0 })
+  body('fats').optional().isFloat({ min: 0 }),
+  // Poids utilisé par le calculateur ; absent quand les objectifs sont saisis à la main
+  body('weight_kg').optional({ values: 'null' }).isFloat({ min: 20, max: 400 })
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
-  const { calories, proteins, carbs, fats } = req.body;
+  const { calories, proteins, carbs, fats, weight_kg } = req.body;
   try {
     const safeCalories = safeNumber(calories, 0);
     const safeProteins = safeNumber(proteins, 0);
     const safeCarbs = safeNumber(carbs, 0);
     const safeFats = safeNumber(fats, 0);
     await db.run(`
-      INSERT INTO goals (user_id, calories, proteins, carbs, fats)
-      VALUES (?,?,?,?,?)
+      INSERT INTO goals (user_id, calories, proteins, carbs, fats, weight_kg)
+      VALUES (?,?,?,?,?,?)
       ON DUPLICATE KEY UPDATE
         calories = VALUES(calories),
         proteins = VALUES(proteins),
         carbs = VALUES(carbs),
-        fats = VALUES(fats)
-    `, req.userId, safeCalories, safeProteins, safeCarbs, safeFats);
+        fats = VALUES(fats),
+        weight_kg = VALUES(weight_kg)
+    `, req.userId, safeCalories, safeProteins, safeCarbs, safeFats, weight_kg ?? null);
     res.json(await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId));
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
