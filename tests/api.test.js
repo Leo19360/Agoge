@@ -17,6 +17,14 @@ const OFF_PRODUCTS = {
     nutriments: { energy_100g: 2255, 'energy-kcal_100g': 539, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9 }
   }
 };
+// La recherche rend les marques et les allergènes autrement que la fiche d'un produit
+const OFF_HITS = [
+  { code: '3017620422003', product_name: 'Nutella', brands: ['xx:ferrero', 'xx:Nutella'], serving_quantity: 15, allergens: ['en:milk', 'en:nuts'],
+    nutriments: { 'energy-kcal_100g': 539, 'energy-kj_100g': 2255, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9 } },
+  { code: '3017620422999', product_name: 'Nutella sans protéines renseignées', nutriments: { 'energy-kcal_100g': 539, carbohydrates_100g: 57.5, fat_100g: 30.9 } },
+  { code: '3017620422998', product_name: 'Nutella sans valeurs' }
+];
+const offSearches = [];
 let offDown = false;
 
 const offServer = http.createServer((req, res) => {
@@ -24,7 +32,10 @@ const offServer = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://off');
   const code = (url.pathname.match(/product\/(\d+)/) || [])[1];
   res.setHeader('content-type', 'application/json');
-  if (!code) return res.end(JSON.stringify({ products: Object.values(OFF_PRODUCTS) }));
+  if (url.pathname === '/search') {
+    offSearches.push(url.searchParams);
+    return res.end(JSON.stringify({ hits: OFF_HITS, count: OFF_HITS.length }));
+  }
   const product = OFF_PRODUCTS[code];
   res.statusCode = product ? 200 : 404;
   res.end(JSON.stringify({ code, status: product ? 1 : 0, product }));
@@ -53,7 +64,7 @@ const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.
 const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 0.2, `${message || ''} ${actual} au lieu de ${expected}`);
 
 test('API', async (t) => {
-  process.env.OFF_BASE_URL = `http://127.0.0.1:${await listen(offServer)}`;
+  process.env.OFF_BASE_URL = process.env.OFF_SEARCH_URL = `http://127.0.0.1:${await listen(offServer)}`;
   const smtpPort = await listen(smtpServer);
   process.env.SMTP_URL = process.env.MAIL_FROM = process.env.APP_URL = '';
   process.env.PHOTOS_MAX_MB = '1';
@@ -124,6 +135,15 @@ test('API', async (t) => {
     const nutella = full.body.foods.find((f) => f.ref === '3017620422003');
     assert.equal(nutella.calories, 539);
     assert.equal(nutella.allergens, 'lait, fruits à coque');
+    assert.equal(nutella.brands, 'Ferrero, Nutella');
+    assert.equal(full.body.foods.filter((f) => f.source === 'off').length, 1, 'une fiche sans protéines ne doit pas afficher 0 g');
+
+    // Ce que l'utilisateur tape ne peut pas devenir un filtre de recherche
+    await call('GET', `/nutrition/search?q=${encodeURIComponent('Flocons d’avoine "bio" (code:123) AND *')}`);
+    assert.equal(offSearches.pop().get('q'), `flocons d'avoine bio code 123 and countries:"en:france"`);
+    const count = offSearches.length;
+    assert.equal((await call('GET', `/nutrition/search?q=${encodeURIComponent('"(*)"')}`)).body.remote, 'ok');
+    assert.equal(offSearches.length, count);
 
     offDown = true;
     const down = await call('GET', '/nutrition/search?q=poulet');

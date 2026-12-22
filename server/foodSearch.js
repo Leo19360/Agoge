@@ -162,6 +162,13 @@ function toLocalFood(row) {
   };
 }
 
+// "Ferrero, Nutella" dans une fiche ; ["xx:ferrero", "xx:nutella"] dans la recherche
+function brandNames(value) {
+  if (!Array.isArray(value)) return value || '';
+  const names = value.map((tag) => String(tag).replace(/^[a-z]{2}:/, '').trim()).filter(Boolean);
+  return [...new Set(names.map((name) => name.charAt(0).toUpperCase() + name.slice(1)))].join(', ');
+}
+
 // Renvoie null si le produit n'a pas de nom ou pas de valeurs nutritionnelles exploitables.
 function toOffFood(product) {
   const p = product || {};
@@ -174,7 +181,7 @@ function toOffFood(product) {
     source: 'off',
     ref: String(p.code),
     name,
-    brands: p.brands || '',
+    brands: brandNames(p.brands),
     quantity: p.quantity || '',
     image: httpsImage(p.image_front_small_url || p.image_front_url),
     liquid: isLiquid(p.quantity),
@@ -189,7 +196,7 @@ function toOffFood(product) {
     nutriscore: /^[a-e]$/i.test(p.nutriscore_grade || '') ? p.nutriscore_grade.toLowerCase() : '',
     nova: p.nova_group || null,
     ingredients: p.ingredients_text_fr || '',
-    allergens: allergenNames(p.allergens_tags),
+    allergens: allergenNames(p.allergens_tags || p.allergens),
     sourceLabel: 'Open Food Facts'
   };
 }

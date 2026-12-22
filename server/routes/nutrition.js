@@ -322,7 +322,7 @@ router.get('/search', async (req, res) => {
     const [genericRows, localFoods, remoteFoods] = await Promise.all([
       genericFoodRows(),
       quick ? [] : searchImportedFoods(query, limit),
-      quick ? [] : openFoodFacts.searchProducts(query, limit).catch((e) => {
+      quick ? [] : openFoodFacts.searchProducts(query).catch((e) => {
         console.warn('Open Food Facts indisponible :', e.message);
         remote = 'unavailable';
         return [];
