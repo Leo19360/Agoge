@@ -1,6 +1,8 @@
 /* Téléchargement de ses données : tableaux pour Excel (CSV) ou copie complète (JSON) */
 const express = require('express');
 const db = require('../db');
+const photos = require('../photos');
+const limits = require('../limits');
 const { authMiddleware } = require('./auth');
 
 const router = express.Router();
@@ -41,7 +43,6 @@ const TABLES = {
 
 const withoutUser = (rows) => rows.map(({ user_id, ...row }) => row);
 const byUser = async (table, userId, order = 'id') => withoutUser(await db.all(`SELECT * FROM ${table} WHERE user_id = ? ORDER BY ${order}`, userId));
-const dataUrl = (data, mime) => (data ? `data:${mime || 'image/jpeg'};base64,${data.toString('base64')}` : null);
 
 async function everything(userId) {
   const { password_hash, token_version, photo_data, photo_mime, ...profile } = await db.get('SELECT * FROM users WHERE id = ?', userId);
@@ -54,11 +55,11 @@ async function everything(userId) {
     SELECT st.* FROM sets st JOIN exercises e ON e.id = st.exercise_id JOIN sessions s ON s.id = e.session_id
     WHERE s.user_id = ? ORDER BY st.id`, userId);
   const exercises = nest(await children('exercises', 'session_id', 'sessions'), sets, 'exercise_id', 'sets');
-  const photos = await byUser('photos', userId);
+  const rows = await byUser('photos', userId);
 
   return {
     exported_at: new Date().toISOString(),
-    profile: { ...profile, photo: dataUrl(photo_data, photo_mime) },
+    profile: { ...profile, photo: photos.dataUrl(photo_data, photo_mime) },
     goals: (await byUser('goals', userId, 'user_id'))[0] || null,
     reminders: (await byUser('notification_settings', userId, 'user_id'))[0] || null,
     sessions: nest(await byUser('sessions', userId), exercises, 'session_id', 'exercises'),
@@ -69,11 +70,11 @@ async function everything(userId) {
     meals: nest(await byUser('meals', userId), await children('meal_items', 'meal_id', 'meals'), 'meal_id', 'items'),
     weight_entries: await byUser('weight_entries', userId),
     body_measurements: await byUser('body_measurements', userId),
-    photos: photos.map(({ photo_data: data, photo_mime: mime, photo_path, ...photo }) => ({ ...photo, image: dataUrl(data, mime) }))
+    photos: await Promise.all(rows.map(async (row) => ({ id: row.id, date: row.date, created_at: row.created_at, image: await photos.image(row) })))
   };
 }
 
-router.get('/:name', async (req, res) => {
+router.get('/:name', limits.heavy, async (req, res) => {
   const { name } = req.params;
   if (name !== 'tout' && !Object.hasOwn(TABLES, name)) return res.status(404).json({ error: 'Export inconnu' });
   try {

@@ -55,6 +55,12 @@ async function subscribe(userId, { endpoint, keys: { p256dh, auth } }) {
      ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), p256dh = VALUES(p256dh), auth = VALUES(auth)`,
     userId, fingerprint(endpoint), endpoint, p256dh, auth
   );
+  // Les 10 derniers appareils suffisent : sinon un compte pourrait faire envoyer des milliers de notifications
+  await db.run(
+    `DELETE FROM push_subscriptions WHERE user_id = ? AND id NOT IN (
+       SELECT id FROM (SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT 10) AS latest)`,
+    userId, userId
+  );
 }
 
 const unsubscribe = (userId, endpoint) => db.run(

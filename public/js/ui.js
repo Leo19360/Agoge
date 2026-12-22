@@ -193,6 +193,21 @@ const UI = (() => {
   }
   function resetView() { viewToken++; viewName = ''; document.getElementById('view').innerHTML = ''; }
 
+  // ---------- PHOTOS ----------
+  // Redessine une photo avant l'envoi, au plus à `maxSide` pixels. Seuls les pixels sont gardés :
+  // les informations cachées du fichier, dont le lieu de la prise de vue, ne quittent pas l'appareil.
+  async function redraw(file, maxSide, square = false) {
+    const image = await createImageBitmap(file).catch(() => { throw new Error('Cette image ne peut pas être lue'); });
+    const side = Math.min(image.width, image.height);
+    const [width, height] = square ? [side, side] : [image.width, image.height];
+    const scale = Math.min(1, maxSide / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext('2d').drawImage(image, (image.width - width) / 2, (image.height - height) / 2, width, height, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
   // ---------- COMPOSANTS ----------
   function goalState(value, goal) {
     if (!(goal > 0)) return '';
@@ -258,7 +273,7 @@ const UI = (() => {
   return {
     html, icon, setHtml, num, parse,
     today, iso, addDays, formatDate, relativeDay,
-    on, modal, topModal, closeModal, closeAllModals, confirm, toast,
+    on, modal, topModal, closeModal, closeAllModals, confirm, toast, redraw,
     view, resetView,
     calorieRing, macroBar, daySummary, waterPanel
   };

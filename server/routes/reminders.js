@@ -1,8 +1,8 @@
 const express = require('express');
 const { body, validationResult } = require('express-validator');
-const rateLimit = require('express-rate-limit');
 const db = require('../db');
 const push = require('../push');
+const limits = require('../limits');
 const { authMiddleware } = require('./auth');
 
 const router = express.Router();
@@ -71,12 +71,7 @@ router.post('/unsubscribe', handle([endpoint], 'Appareil inconnu', async (req, r
   res.json({ success: true });
 }));
 
-const testLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
-  message: { error: 'Attends quelques minutes avant un nouvel essai' }
-});
-
-router.post('/test', testLimiter, handle([], '', async (req, res) => {
+router.post('/test', limits.testPush, handle([], '', async (req, res) => {
   const count = await push.sendToUser(req.userId, {
     title: 'Agoge', body: 'Les rappels marchent sur cet appareil.', url: '/#/profil', tag: 'test'
   });

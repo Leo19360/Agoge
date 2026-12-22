@@ -1,18 +1,21 @@
 /* ============================================
-   AGOGE - Démarrage local (Laragon)
-   L'app Express partagée est dans server/app.js
-   (utilisée aussi par la fonction Netlify)
+   AGOGE - Démarrage du serveur
+   L'app Express est dans server/app.js
    ============================================ */
 const app = require('./app');
 const db = require('./db');
 const reminders = require('./reminders');
 const backup = require('./backup');
+const { getEnv, isProduction } = require('./config');
 
 const DEFAULT_PORT = parseInt(process.env.PORT || '3000', 10);
+// Par défaut, seule cette machine peut ouvrir le site : le tunnel Cloudflare s'y connecte de l'intérieur.
+// Sinon, tout appareil du même réseau y accéderait sans https.
+const HOST = getEnv('HOST', { defaultValue: '127.0.0.1' });
 
 function listenWithFallback(port) {
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
+    const server = app.listen(port, HOST, () => {
       const address = server.address();
       const actualPort = typeof address === 'object' && address ? address.port : port;
       console.log(`🏋️ Agoge server running on http://localhost:${actualPort}`);
@@ -20,7 +23,8 @@ function listenWithFallback(port) {
     });
 
     server.on('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
+      // En production, le tunnel vise un port précis : mieux vaut s'arrêter que laisser un autre programme y répondre
+      if (err.code === 'EADDRINUSE' && !isProduction) {
         const nextPort = port + 1;
         console.warn(`⚠️ Port ${port} déjà utilisé, tentative sur ${nextPort}...`);
         server.close(() => {

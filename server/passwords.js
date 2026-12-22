@@ -5,12 +5,19 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const db = require('./db');
 
-const POLICY_MESSAGE = 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre';
+const POLICY_MESSAGE = 'Le mot de passe doit contenir au moins 10 caractères, une lettre et un chiffre, et ne pas être un mot courant';
+
+// Les premiers essayés par les pirates : un de ces mots, suivi de chiffres ou de signes
+const COMMON = /^(mot ?de ?passe|password|passw0rd|azerty(uiop)?|qwerty(uiop)?|qwertz(uiop)?|abcdef[a-z]*|abc|agoge|gym|bonjour|soleil|doudou|chouchou|loulou|admin|welcome|iloveyou|jetaime|football|marseille|musculation)[^a-z]*$/i;
 
 const isStrong = (password) => typeof password === 'string'
-  && password.length >= 8 && /[A-Za-z]/.test(password) && /[0-9]/.test(password);
+  && password.length >= 10 && /[A-Za-z]/.test(password) && /[0-9]/.test(password)
+  && !COMMON.test(password) && new Set(password).size >= 5;
 
 const hash = (password) => bcrypt.hash(password, 10);
+
+// Comparée quand l'adresse n'a pas de compte ; aucun mot de passe ne lui correspond
+const decoyHash = hash(crypto.randomBytes(32).toString('hex'));
 
 // Change le mot de passe et déconnecte tous les appareils : les anciens jetons ne valent plus rien
 async function change(userId, password) {
@@ -38,4 +45,4 @@ async function consumeResetToken(token) {
   return changes === 1 ? row.user_id : null;
 }
 
-module.exports = { POLICY_MESSAGE, isStrong, hash, change, createResetToken, consumeResetToken };
+module.exports = { POLICY_MESSAGE, isStrong, hash, decoyHash, change, createResetToken, consumeResetToken };

@@ -76,6 +76,25 @@ router.get('/progress', async (req, res) => {
   }
 });
 
+// Ajoute les exercices d'un programme et leurs séries. Les tailles sont limitées par validators.js.
+async function insertExercises(sessionId, exercises) {
+  for (const [order, ex] of exercises.entries()) {
+    const sets = ex.sets || [];
+    const count = Number(ex.nb_sets) || sets.length || 3;
+    const { lastInsertRowid: exerciseId } = await db.run(
+      'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order) VALUES (?,?,?,?,?,?)',
+      sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, count, ex.rest_seconds || 90, order
+    );
+    for (let i = 0; i < count; i++) {
+      const { target_reps: reps, target_weight: weight } = sets[i] || {};
+      await db.run(
+        'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,0,?,?,0)',
+        exerciseId, i + 1, weight || 0, reps || null, weight || 0
+      );
+    }
+  }
+}
+
 // Créer un programme permanent (réutilisable à vie)
 router.post('/', validators.sessionCreate, async (req, res) => {
   try {
@@ -91,27 +110,7 @@ router.post('/', validators.sessionCreate, async (req, res) => {
     );
     const sessionId = info.lastInsertRowid;
 
-    if (Array.isArray(exercises)) {
-      let order = 0;
-      for (const ex of exercises) {
-        const nb = ex.nb_sets || (Array.isArray(ex.sets) ? ex.sets.length : 0) || 3;
-        const exInfo = await db.run(
-          'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order) VALUES (?,?,?,?,?,?)',
-          sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, nb, ex.rest_seconds || 90, order++
-        );
-        const exId = exInfo.lastInsertRowid;
-        for (let i = 1; i <= nb; i++) {
-          const set = (ex.sets && ex.sets[i - 1]) || {};
-          const targetReps = set.target_reps || ex.target_reps || (ex.reps ? String(ex.reps) : null);
-          const targetWeight = set.target_weight !== undefined ? set.target_weight
-            : (ex.target_weight !== undefined ? ex.target_weight : (ex.weight || 0));
-          await db.run(
-            'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,?,?,?,0)',
-            exId, i, targetWeight || 0, 0, targetReps || null, targetWeight || 0
-          );
-        }
-      }
-    }
+    if (exercises) await insertExercises(sessionId, exercises);
     res.status(201).json(await getSessionFull(sessionId, req.userId));
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
@@ -133,31 +132,9 @@ router.put('/:id(\\d+)', validators.sessionUpdate, async (req, res) => {
     await db.run('UPDATE sessions SET name = ?, notes = ? WHERE id = ?',
       safeName || session.name, safeNotes ?? session.notes, sessionId);
 
-    if (Array.isArray(exercises)) {
-      const oldEx = await db.all('SELECT id FROM exercises WHERE session_id = ?', sessionId);
-      for (const ex of oldEx) {
-        await db.run('DELETE FROM sets WHERE exercise_id = ?', ex.id);
-        await db.run('DELETE FROM exercises WHERE id = ?', ex.id);
-      }
-      let order = 0;
-      for (const ex of exercises) {
-        const nb = ex.nb_sets || (Array.isArray(ex.sets) ? ex.sets.length : 0) || 3;
-        const exInfo = await db.run(
-          'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order) VALUES (?,?,?,?,?,?)',
-          sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, nb, ex.rest_seconds || 90, order++
-        );
-        const exId = exInfo.lastInsertRowid;
-        for (let i = 1; i <= nb; i++) {
-          const set = (ex.sets && ex.sets[i - 1]) || {};
-          const targetReps = set.target_reps || ex.target_reps || (ex.reps ? String(ex.reps) : null);
-          const targetWeight = set.target_weight !== undefined ? set.target_weight
-            : (ex.target_weight !== undefined ? ex.target_weight : (ex.weight || 0));
-          await db.run(
-            'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,?,?,?,0)',
-            exId, i, targetWeight || 0, 0, targetReps || null, targetWeight || 0
-          );
-        }
-      }
+    if (exercises) {
+      await db.run('DELETE FROM exercises WHERE session_id = ?', sessionId); // les séries partent avec
+      await insertExercises(sessionId, exercises);
     }
     res.json(await getSessionFull(req.params.id, req.userId));
   } catch (e) {
@@ -312,15 +289,15 @@ router.get('/library', async (req, res) => {
 // Recherche dans la librairie (nom / muscle / catégorie)
 router.get('/library/search', async (req, res) => {
   try {
-    const q = (req.query.q || '').trim();
+    const q = String(req.query.q || '').trim().slice(0, 100);
     const field = req.query.field || 'name';
     if (!q) return res.json([]);
     const allowed = { name: 'name', muscle: 'muscle_group', category: 'category' };
-    const col = allowed[field] || 'name';
+    const col = Object.hasOwn(allowed, field) ? allowed[field] : 'name';
     const rows = await db.all(
       `SELECT * FROM exercise_library WHERE (user_id = 0 OR user_id = ?) AND ${col} LIKE ?
        ORDER BY muscle_group, name LIMIT 30`,
-      req.userId, `%${q}%`
+      req.userId, `%${db.escapeLikeTerm(q)}%`
     );
     res.json(rows);
   } catch (e) {
@@ -329,19 +306,18 @@ router.get('/library/search', async (req, res) => {
 });
 
 // Créer un exercice personnalisé (dans la librairie)
-router.post('/library', async (req, res) => {
+router.post('/library', validators.libraryCreate, async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors) });
   const { name, muscle_group, category, description, rest_seconds } = req.body;
-  if (!name || !String(name).trim()) {
-    return res.status(400).json({ error: 'Nom de l\'exercice requis' });
-  }
   try {
     const existing = await db.get(
-      'SELECT * FROM exercise_library WHERE user_id = ? AND name = ?', req.userId, name.trim()
+      'SELECT * FROM exercise_library WHERE user_id = ? AND name = ?', req.userId, name
     );
     if (existing) return res.status(409).json({ error: 'Cet exercice existe déjà dans ta librairie' });
     const info = await db.run(
       'INSERT INTO exercise_library (user_id, name, muscle_group, category, description, rest_seconds) VALUES (?,?,?,?,?,?)',
-      req.userId, name.trim(), muscle_group || null, category || null, description || null, rest_seconds || 90
+      req.userId, name, muscle_group || null, category || null, description || null, rest_seconds || 90
     );
     res.status(201).json(await db.get('SELECT * FROM exercise_library WHERE id = ?', info.lastInsertRowid));
   } catch (e) {

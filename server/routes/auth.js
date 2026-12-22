@@ -1,10 +1,12 @@
+const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../db');
 const { body, validationResult } = require('express-validator');
-const rateLimit = require('express-rate-limit');
 const { getEnv, isProduction } = require('../config');
+const limits = require('../limits');
+const photos = require('../photos');
 const validators = require('../validators');
 const passwords = require('../passwords');
 const mailer = require('../mailer');
@@ -14,54 +16,19 @@ const router = express.Router();
 // L'application envoie une image de 320 px, d'environ 30 Ko
 const MAX_AVATAR = 1024 * 1024;
 
-// JWT_SECRET : en production, il devrait être défini via l'environnement,
-// mais un fallback local stable évite les blocages si la variable n'a pas encore été injectée.
-
-let JWT_SECRET;
-function getSecret() {
-  if (!JWT_SECRET) {
-    JWT_SECRET = getEnv('JWT_SECRET') || getEnv('SESSION_SECRET');
-    if (!JWT_SECRET) {
-      if (isProduction) throw new Error('JWT_SECRET is required in production');
-      console.warn('⚠️ JWT_SECRET absent : secret de développement utilisé, à définir avant la mise en ligne.');
-      JWT_SECRET = 'agoge-development-secret';
-    }
-  }
-  return JWT_SECRET;
+// Le secret signe les sessions : qui le connaît ouvre n'importe quel compte.
+// Aucune valeur de secours dans le code, puisque le dépôt est public.
+function loadSecret() {
+  const secret = getEnv('JWT_SECRET') || getEnv('SESSION_SECRET');
+  if (secret.length >= 32) return secret;
+  if (isProduction) throw new Error('JWT_SECRET doit contenir au moins 32 caractères aléatoires');
+  console.warn('⚠️ JWT_SECRET absent ou trop court : il faudra se reconnecter à chaque redémarrage.');
+  return crypto.randomBytes(48).toString('hex');
 }
-
-// Rate limiter pour routes sensibles (inscription / connexion)
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10, // 10 échecs par IP ; une connexion réussie ne compte pas
-  skipSuccessfulRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Trop de tentatives, réessaie plus tard' }
-});
-
-// Chaque demande de lien peut envoyer un e-mail : toutes comptent, même réussies
-// Freine les robots qui créent des comptes en série : 10 comptes par heure et par IP.
-// Les essais ratés sont déjà comptés par authLimiter.
-const registerLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 10,
-  skipFailedRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Trop de comptes créés depuis cette connexion, réessaie dans une heure' }
-});
-
-const resetLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Trop de demandes, réessaie dans une heure' }
-});
+const JWT_SECRET = loadSecret();
 
 function signToken(user) {
-  return jwt.sign({ id: user.id, email: user.email, v: Number(user.token_version) || 0 }, getSecret(), { expiresIn: '30d' });
+  return jwt.sign({ id: user.id, v: Number(user.token_version) || 0 }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '30d' });
 }
 
 // Nettoie l'utilisateur avant envoi au client (jamais le hash)
@@ -71,9 +38,6 @@ function cleanUser(user) {
   delete u.password_hash;
   delete u.token_version;
   delete u.photo_data;
-  if (u.photo_mime) {
-    // photo peut être transmise ailleurs ; on conserve le mime pour l'upload
-  }
   return u;
 }
 
@@ -86,19 +50,16 @@ function validateOptionalInt(val, min, max) {
 }
 
 // Inscription enrichie
-router.post('/register', authLimiter, registerLimiter, [
-  body('email').isEmail().normalizeEmail(),
-  body('password').isLength({ min: 8 }),
-  body('name').trim().notEmpty().isLength({ max: 255 }),
+router.post('/register', limits.auth, limits.register, [
+  validators.email,
+  body('name').isString().trim().notEmpty().isLength({ max: 255 }),
+  ...validators.profileFields,
   body('age').optional({ values: 'falsy' }).isInt({ min: 10, max: 120 }),
   body('height').optional({ values: 'falsy' }).isInt({ min: 100, max: 250 })
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password, password_confirm, name, first_name, birth_date, sex, age, height, weight, goal } = req.body;
-  if (!email || !password || !name) {
-    return res.status(400).json({ error: 'Email, mot de passe et nom sont requis' });
-  }
   if (password_confirm !== undefined && password !== password_confirm) {
     return res.status(400).json({ error: 'Les mots de passe ne correspondent pas' });
   }
@@ -136,20 +97,19 @@ router.post('/register', authLimiter, registerLimiter, [
 });
 
 // Connexion
-router.post('/login', authLimiter, [
-  body('email').isEmail().normalizeEmail(),
+router.post('/login', limits.auth, limits.account, [
+  validators.email,
   body('password').notEmpty()
 ], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors), errors: errors.array() });
   const { email, password } = req.body;
 
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email et mot de passe requis' });
-  }
   try {
     const user = await db.get('SELECT * FROM users WHERE email = ?', email.toLowerCase());
-    if (!user || !(await bcrypt.compare(String(password), user.password_hash))) {
+    // Même durée sans compte : le temps de réponse ne révèle pas quelles adresses sont inscrites
+    const valid = await bcrypt.compare(String(password), user ? user.password_hash : await passwords.decoyHash);
+    if (!user || !valid) {
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
     }
     res.json({ token: signToken(user), user: cleanUser(user) });
@@ -166,7 +126,7 @@ async function authMiddleware(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non authentifié' });
   let decoded;
   try {
-    decoded = jwt.verify(token, getSecret());
+    decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
   } catch (e) {
     return res.status(401).json({ error: 'Token invalide ou expiré' });
   }
@@ -187,7 +147,7 @@ async function authMiddleware(req, res, next) {
 router.get('/options', (req, res) => res.json({ password_reset: mailer.isConfigured() }));
 
 // Changer son mot de passe en étant connecté
-router.put('/password', authMiddleware, authLimiter, async (req, res) => {
+router.put('/password', authMiddleware, limits.auth, async (req, res) => {
   const { current_password, password } = req.body;
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
@@ -205,7 +165,7 @@ router.put('/password', authMiddleware, authLimiter, async (req, res) => {
 });
 
 // Demander un lien. La réponse est la même que le compte existe ou non.
-router.post('/forgot', resetLimiter, [body('email').isEmail().normalizeEmail()], async (req, res) => {
+router.post('/forgot', limits.reset, [validators.email], async (req, res) => {
   if (!mailer.isConfigured()) {
     return res.status(503).json({ error: "L'envoi d'e-mails n'est pas configuré sur ce serveur" });
   }
@@ -221,7 +181,7 @@ router.post('/forgot', resetLimiter, [body('email').isEmail().normalizeEmail()],
 });
 
 // Choisir un nouveau mot de passe avec le lien reçu
-router.post('/reset', authLimiter, async (req, res) => {
+router.post('/reset', limits.auth, async (req, res) => {
   const { token, password } = req.body;
   if (!passwords.isStrong(password)) return res.status(400).json({ error: passwords.POLICY_MESSAGE });
   try {
@@ -259,7 +219,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
     const goals = await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId);
     const profile = cleanUser(user);
     if (user.photo_data) {
-      profile.photo = `data:${user.photo_mime || 'image/jpeg'};base64,${user.photo_data.toString('base64')}`;
+      profile.photo = photos.dataUrl(user.photo_data, user.photo_mime);
     }
     profile.imc = imc;
     profile.current_weight = lastWeight ? Number(lastWeight.weight) : null;
@@ -271,7 +231,12 @@ router.get('/profile', authMiddleware, async (req, res) => {
 });
 
 // Mise à jour du profil (texte + photo base64 optionnelle)
-router.put('/profile', authMiddleware, async (req, res) => {
+router.put('/profile', authMiddleware, [
+  body('name').optional().isString().trim().notEmpty().isLength({ max: 255 }),
+  ...validators.profileFields
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return res.status(400).json({ error: validators.firstError(errors) });
   const { name, first_name, birth_date, sex, age, height, goal, photo, theme, activity } = req.body;
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
@@ -290,12 +255,11 @@ router.put('/profile', authMiddleware, async (req, res) => {
     );
     // Photo de profil optionnelle (data URL ou null pour supprimer)
     if (photo !== undefined) {
-      if (typeof photo === 'string' && photo.startsWith('data:image')) {
+      if (typeof photo === 'string') {
         if (photo.length > MAX_AVATAR) return res.status(400).json({ error: 'La photo de profil est trop lourde' });
-        const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(photo);
-        if (m) {
-          await db.run('UPDATE users SET photo_data = ?, photo_mime = ? WHERE id = ?', Buffer.from(m[2], 'base64'), m[1], req.userId);
-        }
+        const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(photo);
+        if (!m) return res.status(400).json({ error: 'Photo de profil : image JPEG, PNG ou WebP attendue' });
+        await db.run('UPDATE users SET photo_data = ?, photo_mime = ? WHERE id = ?', Buffer.from(m[2], 'base64'), m[1], req.userId);
       } else if (photo === null) {
         await db.run('UPDATE users SET photo_data = NULL, photo_mime = NULL WHERE id = ?', req.userId);
       }
@@ -304,7 +268,7 @@ router.put('/profile', authMiddleware, async (req, res) => {
     const imc = await computeImc(req.userId, updated);
     const profile = cleanUser(updated);
     if (updated.photo_data) {
-      profile.photo = `data:${updated.photo_mime || 'image/jpeg'};base64,${updated.photo_data.toString('base64')}`;
+      profile.photo = photos.dataUrl(updated.photo_data, updated.photo_mime);
     }
     profile.imc = imc;
     res.json(profile);
