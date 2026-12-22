@@ -14,7 +14,10 @@ const ProfilePage = (() => {
     return Number.isNaN(date.getTime()) ? '' : `Membre depuis ${date.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`;
   }
 
+  let email = '';
+
   function draw(profile) {
+    email = profile.email;
     const name = profile.first_name || profile.name;
     const sex = ['female', 'F', 'femme'].includes(profile.sex) ? 'female' : ['male', 'M', 'homme'].includes(profile.sex) ? 'male' : '';
     return html`
@@ -67,7 +70,10 @@ const ProfilePage = (() => {
           <section class="panel">
             <div class="panel-head"><h2>Compte</h2></div>
             <p class="muted">${profile.email}</p>
-            <button type="button" class="btn" data-act="profile:logout">${icon('logout')} Se déconnecter</button>
+            <div class="account-actions">
+              <button type="button" class="btn" data-act="profile:password">Changer le mot de passe</button>
+              <button type="button" class="btn" data-act="profile:logout">${icon('logout')} Se déconnecter</button>
+            </div>
           </section>
         </div>
       </div>`;
@@ -108,6 +114,24 @@ const ProfilePage = (() => {
         }
       });
       input.click();
+    },
+    'profile:password': () => UI.modal('Changer le mot de passe', html`
+      <form class="stack" data-submit="profile:save-password">
+        <input type="text" name="username" autocomplete="username" value="${email}" hidden>
+        <label class="field">Mot de passe actuel<input type="password" name="current_password" required autocomplete="current-password"></label>
+        <label class="field">Nouveau mot de passe
+          <input type="password" name="password" required minlength="8" autocomplete="new-password">
+          <span class="hint">8 caractères minimum, avec une lettre et un chiffre</span>
+        </label>
+        <label class="field">Confirme le nouveau mot de passe<input type="password" name="password_confirm" required minlength="8" autocomplete="new-password"></label>
+        <p class="muted">Tes autres appareils seront déconnectés.</p>
+        <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
+      </form>`),
+    'profile:save-password': async ({ current_password, password, password_confirm }) => {
+      if (password !== password_confirm) return toast('Les mots de passe ne correspondent pas', 'error');
+      await API.changePassword({ current_password, password });
+      UI.closeAllModals();
+      return toast('Mot de passe changé');
     },
     'profile:logout': async () => {
       if (!(await UI.confirm('Se déconnecter ?', 'Tes données restent enregistrées sur ton compte.', 'Se déconnecter', false))) return;

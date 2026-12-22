@@ -36,6 +36,7 @@
         </label>
         <p class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block">Se connecter</button>
+        <p class="auth-switch" id="forgot-link" hidden><button type="button" class="link" data-auth="forgot">Mot de passe oublié ?</button></p>
         <p class="auth-switch">Pas encore de compte ? <button type="button" class="link" data-auth="register">Créer un compte</button></p>
       </form>
 
@@ -73,6 +74,32 @@
         <p class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block">Créer mon compte</button>
         <p class="auth-switch">Déjà un compte ? <button type="button" class="link" data-auth="login">Se connecter</button></p>
+      </form>
+
+      <form id="forgot-form" class="stack" hidden>
+        <h2>Mot de passe oublié</h2>
+        <p class="muted">Entre l'adresse de ton compte. Tu recevras un lien pour choisir un nouveau mot de passe.</p>
+        <label class="field">Email
+          <input type="email" name="email" required autocomplete="email">
+        </label>
+        <p class="form-ok" role="status" hidden></p>
+        <p class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Recevoir le lien</button>
+        <p class="auth-switch"><button type="button" class="link" data-auth="login">Retour à la connexion</button></p>
+      </form>
+
+      <form id="reset-form" class="stack" hidden>
+        <h2>Nouveau mot de passe</h2>
+        <label class="field">Nouveau mot de passe
+          <input type="password" name="password" required minlength="8" autocomplete="new-password">
+          <span class="hint">8 caractères minimum, avec une lettre et un chiffre</span>
+        </label>
+        <label class="field">Confirme le mot de passe
+          <input type="password" name="password_confirm" required minlength="8" autocomplete="new-password">
+        </label>
+        <p class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Enregistrer et me connecter</button>
+        <p class="auth-switch"><button type="button" class="link" data-auth="login">Retour à la connexion</button></p>
       </form>
     </div>
   </div>

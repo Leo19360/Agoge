@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const net = require('node:net');
 
 const OFF_PRODUCTS = {
   '3017620422003': {
@@ -25,11 +26,32 @@ const offServer = http.createServer((req, res) => {
   res.end(JSON.stringify({ code, status: product ? 1 : 0, product }));
 });
 
+// Faux serveur d'e-mail : accepte tout et garde les messages reçus
+const mails = [];
+const smtpServer = net.createServer((socket) => {
+  let data = null;
+  socket.write('220 test\r\n');
+  socket.on('data', (chunk) => {
+    for (const line of chunk.toString().split('\r\n').slice(0, -1)) {
+      if (data) {
+        if (line === '.') { mails.push(data.join('\n')); data = null; socket.write('250 ok\r\n'); } else data.push(line);
+      } else if (line === 'DATA') { data = []; socket.write('354 ok\r\n'); } else if (line === 'QUIT') socket.end('221 ok\r\n');
+      else socket.write('250 ok\r\n');
+    }
+  });
+});
+async function nextMail() {
+  for (let i = 0; i < 100 && !mails.length; i++) await new Promise((resolve) => { setTimeout(resolve, 20); });
+  return mails.shift();
+}
+
 const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
 const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 0.2, `${message || ''} ${actual} au lieu de ${expected}`);
 
 test('API', async (t) => {
   process.env.OFF_BASE_URL = `http://127.0.0.1:${await listen(offServer)}`;
+  const smtpPort = await listen(smtpServer);
+  process.env.SMTP_URL = process.env.MAIL_FROM = process.env.APP_URL = '';
   process.env.DB_NAME = process.env.DB_TEST_NAME || 'agoge_test';
   process.env.DATABASE_URL = process.env.MYSQL_URL = process.env.MYSQL_DATABASE_URL = '';
   const db = require('../server/db');
@@ -37,6 +59,7 @@ test('API', async (t) => {
   t.after(async () => {
     server.close();
     offServer.close();
+    smtpServer.close();
     await db.close();
   });
 
@@ -176,6 +199,51 @@ test('API', async (t) => {
     const saved = (await call('GET', '/body/measurements')).body[0];
     assert.equal(saved.arms, 36.5);
     assert.equal(saved.waist, null);
+  });
+
+  await t.test('changer son mot de passe déconnecte les autres appareils', async () => {
+    const email = `mdp-${Date.now()}@example.com`;
+    const oldToken = token = (await call('POST', '/auth/register', { name: 'Mdp', email, password: 'Motdepasse1' })).body.token;
+    assert.equal((await call('PUT', '/auth/password', { current_password: 'Faux12345', password: 'Nouveau12345' })).status, 400);
+    assert.equal((await call('PUT', '/auth/password', { current_password: 'Motdepasse1', password: 'court1' })).status, 400);
+    const changed = await call('PUT', '/auth/password', { current_password: 'Motdepasse1', password: 'Nouveau12345' });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await call('GET', '/auth/profile')).status, 401, 'ancien jeton refusé');
+    token = changed.body.token;
+    const profile = await call('GET', '/auth/profile');
+    assert.equal(profile.status, 200);
+    assert.ok(!('password_hash' in profile.body) && !('token_version' in profile.body));
+    assert.notEqual(token, oldToken);
+    assert.equal((await call('POST', '/auth/login', { email, password: 'Motdepasse1' })).status, 401);
+    assert.equal((await call('POST', '/auth/login', { email, password: 'Nouveau12345' })).status, 200);
+  });
+
+  await t.test('mot de passe oublié : lien par e-mail, utilisable une seule fois', async () => {
+    const email = `oubli-${Date.now()}@example.com`;
+    token = (await call('POST', '/auth/register', { name: 'Oubli', email, password: 'Motdepasse1' })).body.token;
+    assert.deepEqual((await call('GET', '/auth/options')).body, { password_reset: false });
+    assert.equal((await call('POST', '/auth/forgot', { email })).status, 503, 'e-mails non configurés');
+
+    process.env.SMTP_URL = `smtp://127.0.0.1:${smtpPort}`;
+    process.env.MAIL_FROM = 'Agoge <agoge@example.com>';
+    process.env.APP_URL = 'https://agoge.example.com/';
+    assert.deepEqual((await call('GET', '/auth/options')).body, { password_reset: true });
+    const unknown = await call('POST', '/auth/forgot', { email: 'personne@example.com' });
+    const known = await call('POST', '/auth/forgot', { email });
+    assert.deepEqual([unknown.status, unknown.body], [known.status, known.body], 'même réponse avec ou sans compte');
+    const mail = (await nextMail()).replace(/=\n/g, '');
+    assert.match(mail, new RegExp(`^To: ${email}$`, 'm'));
+    const [, link] = mail.match(/https:\/\/agoge\.example\.com\/#\/mot-de-passe\/([0-9a-f]{64})/);
+
+    assert.equal((await call('POST', '/auth/reset', { token: 'f'.repeat(64), password: 'Nouveau12345' })).status, 400);
+    assert.equal((await call('POST', '/auth/reset', { token: link, password: 'faible' })).status, 400, 'le lien reste valable');
+    const reset = await call('POST', '/auth/reset', { token: link, password: 'Nouveau12345' });
+    assert.equal(reset.status, 200, JSON.stringify(reset.body));
+    assert.equal((await call('GET', '/auth/profile')).status, 401, 'ancienne session fermée');
+    assert.equal((await call('POST', '/auth/reset', { token: link, password: 'Encore12345' })).status, 400, 'lien déjà utilisé');
+    token = reset.body.token;
+    assert.equal((await call('GET', '/auth/profile')).status, 200);
+    assert.equal(mails.length, 0, 'aucun e-mail pour une adresse inconnue');
   });
 
   await t.test('les anciens proxys ouverts à tous ont disparu', async () => {

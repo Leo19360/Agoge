@@ -160,6 +160,7 @@ const TABLES = [
     photo_data MEDIUMBLOB NULL,
     photo_mime VARCHAR(50) NULL,
     theme VARCHAR(20) NULL,
+    token_version INT NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -396,6 +397,15 @@ const TABLES = [
     carbs_g_100g DOUBLE DEFAULT 0,
     fat_g_100g DOUBLE DEFAULT 0,
     FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS password_resets (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 
@@ -456,6 +466,7 @@ async function migrateV3() {
     ['users', "photo_data MEDIUMBLOB NULL AFTER goal"],
     ['users', "photo_mime VARCHAR(50) NULL AFTER photo_data"],
     ['users', "theme VARCHAR(20) NULL AFTER photo_mime"],
+    ['users', "token_version INT NOT NULL DEFAULT 0 AFTER theme"],
     ['sessions', "duration_min INT NULL AFTER is_template"],
     ['sessions', "volume DOUBLE DEFAULT 0 AFTER duration_min"],
     ['sessions', "total_sets INT DEFAULT 0 AFTER volume"],

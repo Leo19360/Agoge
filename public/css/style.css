@@ -319,6 +319,7 @@ input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-appearance: none; }
 input.input-big { min-height: 62px; font-family: var(--display); font-size: 34px; font-weight: 700; }
 .form-error { color: var(--danger); font-weight: 600; font-size: 15px; }
+.form-ok { color: var(--ok); font-weight: 600; font-size: 15px; }
 .inline-form { display: flex; gap: 8px; }
 .inline-form input { width: 104px; }
 
@@ -590,6 +591,7 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .compare img { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: #000; margin-bottom: 8px; }
 
 /* Profil */
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .profile-head { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
 .profile-head h1 { overflow-wrap: anywhere; }
 .avatar { position: relative; flex: none; width: 88px; height: 88px; background: var(--brand); color: var(--on-brand); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%); }

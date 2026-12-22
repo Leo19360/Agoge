@@ -104,6 +104,11 @@ const API = (() => {
     login: (data) => authenticate('/api/auth/login', data),
     register: (data) => authenticate('/api/auth/register', data),
     profile: () => get('/api/auth/profile'),
+    authOptions: () => send('/api/auth/options'),
+    forgotPassword: (email) => send('/api/auth/forgot', { method: 'POST', body: { email } }),
+    resetPassword: (token, password) => authenticate('/api/auth/reset', { token, password }),
+    // Les autres appareils sont déconnectés ; celui-ci reçoit un nouveau jeton
+    changePassword: async (data) => setToken((await send('/api/auth/password', { method: 'PUT', body: data })).token),
     updateProfile: (data) => send('/api/auth/profile', { method: 'PUT', body: data }),
 
     sessions: {
