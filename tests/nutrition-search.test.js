@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  mergeNutritionResults, loadReferenceFoods, toGenericFoodRow, toLocalFood, toOffFood, httpsImage
+  mergeNutritionResults, loadReferenceFoods, toGenericFoodRow, toLocalFood, toOffFood, isCoherent, httpsImage
 } = require('../server/foodSearch');
 
 const reference = loadReferenceFoods().map(toGenericFoodRow);
@@ -44,10 +44,46 @@ test('un même code-barres importé et en ligne n’apparaît qu’une fois', ()
   assert.equal(result[0].source, 'local');
 });
 
+const off = (code, name, brands, [calories, proteins, carbs, fats]) => toOffFood({
+  code, product_name: name, brands,
+  nutriments: { 'energy-kcal_100g': calories, proteins_100g: proteins, carbohydrates_100g: carbs, fat_100g: fats }
+});
+
+test('un taux comme « 1,5% » aide au classement sans vider la recherche', () => {
+  const remoteFoods = [off('1111111', 'Lait demi-écrémé', ['xx:lactel'], [46, 3.3, 4.8, 1.5]), off('2222222', 'Lait 1,5 % de MG', [], [47, 3.4, 4.9, 1.5])];
+  for (const query of ['lait 1,5%', 'lait 1.5 %', 'lait 1,5']) {
+    const names = search(query, { remoteFoods }).map((f) => f.name);
+    assert.equal(names[0], 'Lait 1,5 % de MG', query);
+    assert.ok(names.includes('Lait demi-écrémé'), query);
+  }
+  assert.ok(search('coca 0%').length > 0);
+});
+
+test('un même produit en plusieurs tailles n’apparaît qu’une fois', () => {
+  const remoteFoods = [
+    off('1111111', 'Nutella', ['xx:ferrero', 'xx:nutella'], [539, 6.3, 57.5, 30.9]), off('2222222', 'nutella', ['xx:Nutella'], [546, 6, 57, 31.6]),
+    off('3333333', '7up', ['xx:7up'], [0, 0, 0, 0]), off('4444444', '7up', ['xx:7up'], [44, 0, 11, 0]),
+    off('5555555', 'Riz basmati', ['xx:carrefour'], [350, 8, 77, 1]), off('6666666', 'Riz basmati', ['xx:auchan'], [350, 8, 77, 1])
+  ];
+  const codes = (query) => mergeNutritionResults({ query, remoteFoods }).map((f) => f.ref);
+  assert.deepEqual(codes('nutella'), ['1111111']);
+  assert.deepEqual(codes('7up'), ['3333333', '4444444']);
+  assert.deepEqual(codes('riz basmati'), ['5555555', '6666666']);
+});
+
+test('une fiche dont les calories contredisent les macros est repérée', () => {
+  assert.equal(isCoherent(off('1111111', 'Muffin', [], [824, 5.8, 51, 20.2])), false);
+  assert.equal(isCoherent(off('1111111', 'Poisson pané', [], [87.5, 11, 19, 9.5])), false);
+  assert.equal(isCoherent(off('1111111', 'Muesli', [], [352, 9.4, 63, 5.1])), true);
+  assert.equal(isCoherent(off('1111111', 'Vin rouge', [], [85, 0.1, 2.6, 0])), true);
+  assert.equal(isCoherent(off('1111111', 'Érythritol', [], [0, 0, 100, 0])), true);
+});
+
 test('Open Food Facts : les kJ sont convertis, jamais lus comme des kcal', () => {
   const food = toOffFood({ code: '1234567', product_name: 'Test', nutriments: { energy_100g: 2255 } });
   assert.equal(Math.round(food.calories), 539);
   assert.equal(toOffFood({ code: '1234567', product_name: 'Sans valeurs', nutriments: {} }), null);
+  assert.equal(off('1234567', "Huile d\\'olive", '', [900, 0, 0, 100]).name, "Huile d'olive");
 });
 
 test('seules les images d’Open Food Facts sont acceptées', () => {

@@ -7,7 +7,7 @@
    la frappe.
    ============================================ */
 const { getEnv } = require('./config');
-const { toOffFood } = require('./foodSearch');
+const { toOffFood, isCoherent } = require('./foodSearch');
 
 const BASE_URL = getEnv('OFF_BASE_URL', { defaultValue: 'https://world.openfoodfacts.org' }).replace(/\/$/, '');
 const SEARCH_URL = getEnv('OFF_SEARCH_URL', { defaultValue: 'https://search.openfoodfacts.org' }).replace(/\/$/, '');
@@ -53,8 +53,9 @@ async function fetchOff(url) {
 }
 
 // La recherche a sa propre syntaxe (champ:"valeur", AND, parenthèses) : on ne garde que des mots.
+// Un nombre à virgule serait coupé en deux et fausserait les résultats : le classement s'en charge.
 function plainWords(query) {
-  return String(query).toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/(^|\s)'+|'+(?=\s|$)/g, ' ')
+  return String(query).toLowerCase().replace(/[’‘`]/g, "'").replace(/\d+[.,]\d+\s*%?/g, ' ').replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/(^|\s)'+|'+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ').trim();
 }
 
@@ -75,7 +76,7 @@ async function searchProducts(query) {
   });
   const data = await fetchOff(url);
   if (!data || !Array.isArray(data.hits)) throw new Error('Open Food Facts : réponse de recherche inattendue');
-  return writeCache(key, data.hits.filter(hasMacros).map(toOffFood).filter(Boolean));
+  return writeCache(key, data.hits.filter(hasMacros).map(toOffFood).filter((food) => food && isCoherent(food)));
 }
 
 // null = produit inconnu ; une exception = service injoignable.

@@ -74,7 +74,7 @@ Toutes les pages utilisent la même recherche et la même forme d'aliment, avec 
 | Table `aliments` | produits importés avec `scripts/import-aliments.js`, facultatif | recherche complète, code-barres |
 | Open Food Facts | produits du commerce | recherche complète, code-barres |
 
-Open Food Facts limite le nombre de demandes par minute. L'application ne l'appelle donc que lorsqu'on valide la recherche, et garde les réponses 6 heures. La recherche montre les produits vendus en France dont les trois macros sont remplies, les plus scannés d'abord. S'il ne répond pas, les aliments d'Agoge restent disponibles.
+Open Food Facts limite le nombre de demandes par minute. L'application ne l'appelle donc que lorsqu'on valide la recherche, et garde les réponses 6 heures. La recherche montre les produits vendus en France dont les trois macros sont remplies et cohérentes avec les calories, les plus scannés d'abord. S'il ne répond pas, les aliments d'Agoge restent disponibles.
 
 Les valeurs suivent la règle des étiquettes européennes : les glucides ne contiennent pas les fibres, et les calories valent 4 kcal par gramme de protéines et de glucides, 9 de lipides et 2 de fibres. Ciqual ajoute l'alcool, les acides et les polyols quand il y en a. `npm test` vérifie que chaque aliment reste cohérent avec ce calcul. Pour ajouter un aliment, prends d'abord ses valeurs dans Ciqual. Les tables américaines comptent les fibres dans les glucides : il faut alors les retirer.
 

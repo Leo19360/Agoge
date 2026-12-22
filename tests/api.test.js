@@ -141,6 +141,8 @@ test('API', async (t) => {
     // Ce que l'utilisateur tape ne peut pas devenir un filtre de recherche
     await call('GET', `/nutrition/search?q=${encodeURIComponent('Flocons d’avoine "bio" (code:123) AND *')}`);
     assert.equal(offSearches.pop().get('q'), `flocons d'avoine bio code 123 and countries:"en:france"`);
+    await call('GET', `/nutrition/search?q=${encodeURIComponent('lait 1,5 %')}`);
+    assert.equal(offSearches.pop().get('q'), 'lait countries:"en:france"');
     const count = offSearches.length;
     assert.equal((await call('GET', `/nutrition/search?q=${encodeURIComponent('"(*)"')}`)).body.remote, 'ok');
     assert.equal(offSearches.length, count);
