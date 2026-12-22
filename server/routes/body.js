@@ -1,9 +1,10 @@
 const express = require('express');
 const multer = require('multer');
-const path = require('path');
 const db = require('../db');
 const validators = require('../validators');
 const { getEnv } = require('../config');
+const photos = require('../photos');
+const limits = require('../limits');
 const { authMiddleware } = require('./auth');
 
 const { body, param, validationResult } = require('express-validator');
@@ -15,7 +16,7 @@ router.use(authMiddleware);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => cb(null, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(file.mimetype))
+  fileFilter: (req, file, cb) => cb(null, ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype))
 });
 
 // Place des photos dans la base, en octets : par compte, puis pour tout le site.
@@ -116,32 +117,22 @@ router.delete('/measurements/:id', async (req, res) => {
 });
 
 // --- PHOTOS ---
-// Helper : construit l'objet photo renvoyé au client.
-// Priorité au fichier stocké en base (photo_data), sinon au disque local (photo_path).
-function photoToJson(p) {
-  const obj = { ...p };
-  if (p.photo_data) {
-    const mime = p.photo_mime || 'image/jpeg';
-    obj.url = `data:${mime};base64,${p.photo_data.toString('base64')}`;
-  } else if (p.photo_path) {
-    obj.url = `/uploads/${path.basename(p.photo_path)}`;
-  }
-  delete obj.photo_data;
-  delete obj.photo_path;
-  return obj;
+async function photoToJson(photo) {
+  const { photo_data, photo_path, ...rest } = photo;
+  return { ...rest, url: await photos.image(photo) };
 }
 
-router.get('/photos', async (req, res) => {
+router.get('/photos', limits.heavy, async (req, res) => {
   try {
-    const photos = await db.all('SELECT * FROM photos WHERE user_id = ? ORDER BY date DESC', req.userId);
-    res.json(photos.map(photoToJson));
+    const rows = await db.all('SELECT * FROM photos WHERE user_id = ? ORDER BY date DESC', req.userId);
+    res.json(await Promise.all(rows.map(photoToJson)));
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 
 router.post('/photos', upload.single('photo'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Photo requise (JPEG, PNG, WebP ou HEIC)' });
+  if (!req.file) return res.status(400).json({ error: 'Photo requise (JPEG, PNG ou WebP)' });
   try {
     const refusal = await photoQuotaError(req.userId, req.file.size);
     if (refusal) return res.status(413).json({ error: refusal });
@@ -151,10 +142,10 @@ router.post('/photos', upload.single('photo'), async (req, res) => {
       req.userId, date, req.file.buffer, req.file.mimetype || 'image/jpeg'
     );
     const photo = await db.get('SELECT * FROM photos WHERE id = ?', info.lastInsertRowid);
-    res.status(201).json(photoToJson(photo));
+    res.status(201).json(await photoToJson(photo));
   } catch (e) {
     console.error('Upload photo failed', e);
-    res.status(500).json({ error: e.message || 'Erreur serveur' });
+    res.status(500).json({ error: 'Erreur serveur' });
   }
 });
 

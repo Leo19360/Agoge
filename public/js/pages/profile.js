@@ -87,16 +87,6 @@ const ProfilePage = (() => {
       </div>`;
   }
 
-  // Recadre au carré et réduit à 320 px avant l'envoi
-  async function toAvatar(file) {
-    const image = await createImageBitmap(file).catch(() => { throw new Error('Cette image ne peut pas être lue'); });
-    const side = Math.min(image.width, image.height);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 320;
-    canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 320, 320);
-    return canvas.toDataURL('image/jpeg', 0.86);
-  }
-
   async function download(name, type) {
     const filename = `agoge-${name}-${UI.today()}.${type}`;
     const blob = await API.exportFile(name);
@@ -139,7 +129,7 @@ const ProfilePage = (() => {
       input.accept = 'image/*';
       input.addEventListener('change', async () => {
         try {
-          await API.updateProfile({ photo: await toAvatar(input.files[0]) });
+          await API.updateProfile({ photo: (await UI.redraw(input.files[0], 320, true)).toDataURL('image/jpeg', 0.86) });
           toast('Photo mise à jour');
           App.refresh();
         } catch (e) {
@@ -153,10 +143,10 @@ const ProfilePage = (() => {
         <input type="text" name="username" autocomplete="username" value="${email}" hidden>
         <label class="field">Mot de passe actuel<input type="password" name="current_password" required autocomplete="current-password"></label>
         <label class="field">Nouveau mot de passe
-          <input type="password" name="password" required minlength="8" autocomplete="new-password">
-          <span class="hint">8 caractères minimum, avec une lettre et un chiffre</span>
+          <input type="password" name="password" required minlength="10" autocomplete="new-password">
+          <span class="hint">10 caractères minimum, avec une lettre et un chiffre</span>
         </label>
-        <label class="field">Confirme le nouveau mot de passe<input type="password" name="password_confirm" required minlength="8" autocomplete="new-password"></label>
+        <label class="field">Confirme le nouveau mot de passe<input type="password" name="password_confirm" required minlength="10" autocomplete="new-password"></label>
         <p class="muted">Tes autres appareils seront déconnectés.</p>
         <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
       </form>`),

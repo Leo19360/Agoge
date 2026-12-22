@@ -76,7 +76,9 @@ function getPool() {
       waitForConnections: true,
       connectionLimit: 10,
       charset: 'utf8mb4_unicode_ci',
-      dateStrings: true
+      dateStrings: true,
+      // Un objet envoyé à la place d'un texte reste un texte : il ne peut pas désigner une colonne
+      stringifyObjects: true
     });
   }
   return pool;
@@ -100,19 +102,28 @@ async function ensureDatabase() {
   }
 }
 
+async function query(sql, params) {
+  try {
+    return await getPool().query(sql, params);
+  } catch (e) {
+    delete e.sql; // contient les valeurs envoyées : e-mail, empreinte du mot de passe... qui finiraient dans le journal
+    throw e;
+  }
+}
+
 // Wrappers compatibles avec l'ancienne API SQLite (promesses)
 async function get(sql, ...params) {
-  const [rows] = await getPool().query(sql, params);
+  const [rows] = await query(sql, params);
   return rows[0];
 }
 
 async function all(sql, ...params) {
-  const [rows] = await getPool().query(sql, params);
+  const [rows] = await query(sql, params);
   return rows;
 }
 
 async function run(sql, ...params) {
-  const [result] = await getPool().query(sql, params);
+  const [result] = await query(sql, params);
   return { lastInsertRowid: result.insertId, changes: result.affectedRows };
 }
 

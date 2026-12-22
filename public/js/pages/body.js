@@ -163,14 +163,17 @@ const BodyPage = (() => {
     'photo:new': () => {
       UI.modal('Ajouter une photo', html`
         <form class="stack" data-submit="photo:save">
-          <label class="field">Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" required></label>
+          <label class="field">Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>
           <label class="field">Date<input type="date" name="date" value="${UI.today()}" max="${UI.today()}" required></label>
           <button type="submit" class="btn btn-primary btn-block">Enregistrer</button>
         </form>`);
     },
-    'photo:save': async (data, form) => {
-      if (data.photo.size > 10 * 1024 * 1024) return toast('La photo doit faire moins de 10 Mo', 'error');
-      await API.body.uploadPhoto(new FormData(form));
+    'photo:save': async (data) => {
+      const canvas = await UI.redraw(data.photo, 2000);
+      const upload = new FormData();
+      upload.append('date', data.date);
+      upload.append('photo', await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.88); }), 'photo.jpg');
+      await API.body.uploadPhoto(upload);
       UI.closeAllModals();
       toast('Photo ajoutée');
       return App.refresh();

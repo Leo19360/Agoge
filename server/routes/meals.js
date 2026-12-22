@@ -37,6 +37,9 @@ router.get('/', handle([], async (req, res) => {
   }));
 }));
 
+// Au plus 100 aliments par copie : sinon, copier un jour sur l'autre en boucle double la base à chaque fois
+const MAX_COPIED = 100;
+
 // Garde un repas du journal comme favori
 router.post('/', handle([
   body('name').isString().trim().notEmpty().isLength({ max: 255 }), day('date'), mealType
@@ -46,7 +49,7 @@ router.post('/', handle([
   const { count } = await db.get(`SELECT COUNT(*) AS count FROM food_entries WHERE ${where}`, req.userId, date, meal_type);
   if (!Number(count)) return res.status(400).json({ error: 'Ce repas est vide' });
   const { lastInsertRowid: id } = await db.run('INSERT INTO meals (user_id, name) VALUES (?, ?)', req.userId, db.sanitizeText(name));
-  await db.run(`INSERT INTO meal_items (meal_id, ${COLUMNS}) SELECT ?, ${COLUMNS} FROM food_entries WHERE ${where} ORDER BY id`,
+  await db.run(`INSERT INTO meal_items (meal_id, ${COLUMNS}) SELECT ?, ${COLUMNS} FROM food_entries WHERE ${where} ORDER BY id LIMIT ${MAX_COPIED}`,
     id, req.userId, date, meal_type);
   return res.status(201).json({ id });
 }));
@@ -58,7 +61,7 @@ router.post('/copy', handle([day('from'), day('to'), mealType], async (req, res)
   const { changes } = await db.run(
     `INSERT INTO food_entries (user_id, date, meal_type, ${COLUMNS})
      SELECT user_id, ?, meal_type, ${COLUMNS} FROM food_entries
-     WHERE user_id = ? AND date = ? ${meal_type ? 'AND meal_type = ?' : ''} ORDER BY id`,
+     WHERE user_id = ? AND date = ? ${meal_type ? 'AND meal_type = ?' : ''} ORDER BY id LIMIT ${MAX_COPIED}`,
     to, req.userId, from, ...(meal_type ? [meal_type] : [])
   );
   return res.status(201).json({ count: changes });

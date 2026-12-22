@@ -27,14 +27,13 @@
     "cors": "^2.8.5",
     "dotenv": "^18.0.10",
     "express": "^4.19.2",
-    "express-rate-limit": "^7.0.0",
+    "express-rate-limit": "^8.7.6",
     "express-validator": "^7.0.1",
     "helmet": "^6.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.1",
     "mysql2": "^3.23.2",
     "nodemailer": "^10.6.10",
-    "serverless-http": "^3.2.0",
     "web-push": "^4.0.0"
   },
   "devDependencies": {

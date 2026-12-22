@@ -28,9 +28,26 @@ Trois fonctions dépendent de la façon dont le site est ouvert ou réglé :
 
 ## Mettre en ligne depuis chez soi
 
-Un tunnel Cloudflare relie le nom de domaine au serveur sans ouvrir de port sur la box. Le domaine doit être géré par un compte Cloudflare, gratuit. Dans `.env`, règle alors `NODE_ENV=production`, `CORS_ORIGINS` et `APP_URL` avec l'adresse du site.
+Un tunnel Cloudflare relie le nom de domaine au serveur sans ouvrir de port sur la box. Le domaine doit être géré par un compte Cloudflare, gratuit. Dans `.env`, règle alors `NODE_ENV=production`, `JWT_SECRET` et `APP_URL` avec l'adresse du site. Le tunnel doit viser `http://127.0.0.1:3000` : le serveur ne répond qu'à sa propre machine, sauf si `HOST` dit le contraire.
 
 L'inscription est ouverte à tous. Pour protéger la machine, une même connexion crée au plus 10 comptes par heure, un compte garde au plus 100 Mo de photos, et tous les comptes ensemble 2 Go (`PHOTOS_MAX_MB`).
+
+## Sécurité
+
+Les tests vérifient chacun de ces points :
+
+- Toute route de l'API exige une connexion, sauf celles de l'écran d'accueil. Une nouvelle route oubliée fait échouer les tests.
+- Un compte ne peut ni lire, ni modifier, ni effacer les données d'un autre.
+- Les photos n'ont pas d'adresse publique. L'application les redessine avant l'envoi, ce qui retire le lieu et l'appareil enregistrés par le téléphone.
+- Après 10 échecs, une adresse ne peut plus se connecter pendant 15 minutes. Un compte n'accepte pas plus de 60 échecs par heure, toutes adresses confondues.
+- En production, le serveur refuse de démarrer si `JWT_SECRET` compte moins de 32 caractères.
+
+Ce que le site ne peut pas protéger seul :
+
+- Le disque du serveur contient la base, les photos, les sauvegardes et `.env` en clair. Chiffre-le, avec BitLocker par exemple : sinon, qui prend le disque lit tout.
+- Cloudflare déchiffre le trafic pour le transmettre au tunnel.
+- L'inscription dit si une adresse a déjà un compte, faute d'e-mail de confirmation.
+- Le navigateur charge les photos des produits chez Open Food Facts, qui voit donc l'adresse IP du visiteur.
 
 ## Sauvegarder et restaurer
 
@@ -61,7 +78,7 @@ Les totaux des recettes sont toujours calculés à partir de leurs ingrédients.
 
 ## Organisation
 
-- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base. `progression.js` calcule les records et la charge conseillée, `reminders.js` choisit les rappels à envoyer, `push.js` les envoie, `backup.js` sauvegarde la base.
+- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base. `progression.js` calcule les records et la charge conseillée, `reminders.js` choisit les rappels à envoyer, `push.js` les envoie, `backup.js` sauvegarde la base, `limits.js` fixe les limites de fréquence.
 - `public/` : l'interface, sans framework ni étape de compilation. `js/ui.js` regroupe les outils communs, `js/pages/` les pages, `css/style.css` les styles et les quatre thèmes.
 - `scripts/generate-icons.js` : régénère `public/js/icons.js` (`npm run icons`).
 - `scripts/copy-scanner.js` : recopie le lecteur de codes-barres dans `public/vendor/scanner` après une mise à jour (`npm run scanner`).
