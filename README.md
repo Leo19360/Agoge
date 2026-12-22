@@ -1,6 +1,6 @@
 # Agoge
 
-Suivi sportif pour la musculation : programmes et séances, journal alimentaire, eau, poids, mensurations et photos. L'application s'installe sur le téléphone et continue de fonctionner sans réseau.
+Suivi sportif pour la musculation : programmes et séances, progression par exercice, journal alimentaire, eau, poids, mensurations et photos. L'application s'installe sur le téléphone et continue de fonctionner sans réseau.
 
 ## Installer
 
@@ -17,6 +17,25 @@ npm start
 3. Ouvre http://localhost:3000.
 
 La base, les tables et les aliments de référence se créent au premier démarrage. Une base existante est mise à jour sans perdre les comptes ni les journaux.
+
+Trois fonctions dépendent de la façon dont le site est ouvert ou réglé :
+
+| Fonction | Ce qu'il faut |
+| --- | --- |
+| Lien « Mot de passe oublié » | `SMTP_URL`, `MAIL_FROM` et `APP_URL` dans `.env`. Sans eux, `npm run reset-password -- adresse@exemple.fr` crée le lien à la main. |
+| Scan des codes-barres | Le site ouvert en https, ou sur `localhost`. |
+| Rappels | Le site ouvert en https, et le serveur allumé à l'heure du rappel. Sur iPhone (iOS 16.4 ou plus récent), Agoge doit être ajouté à l'écran d'accueil. |
+
+## Sauvegarder et restaurer
+
+Le serveur sauvegarde la base chaque jour à partir de 3 h, ou dès qu'il démarre s'il était éteint la nuit. Il garde les 14 dernières copies dans le dossier `backups`. Une copie posée sur le même disque que la base disparaît avec lui : règle `BACKUP_DIR` dans `.env` vers un autre disque.
+
+```bash
+npm run backup
+npm run restore -- backups/agoge-2026-12-22.sql.gz
+```
+
+La première commande fait une copie tout de suite, jamais effacée automatiquement. La seconde remplace le contenu de la base ; arrête le site avant de la lancer. L'état d'avant est gardé dans un fichier `agoge-avant-restauration-…`. Les produits importés dans la table `aliments` ne font pas partie des copies.
 
 ## Les aliments
 
@@ -36,9 +55,11 @@ Les totaux des recettes sont toujours calculés à partir de leurs ingrédients.
 
 ## Organisation
 
-- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base.
+- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base. `progression.js` calcule les records et la charge conseillée, `reminders.js` choisit les rappels à envoyer, `push.js` les envoie, `backup.js` sauvegarde la base.
 - `public/` : l'interface, sans framework ni étape de compilation. `js/ui.js` regroupe les outils communs, `js/pages/` les pages, `css/style.css` les styles et les quatre thèmes.
 - `scripts/generate-icons.js` : régénère `public/js/icons.js` (`npm run icons`).
+- `scripts/copy-scanner.js` : recopie le lecteur de codes-barres dans `public/vendor/scanner` après une mise à jour (`npm run scanner`).
+- `scripts/migrate-sqlite-to-mysql.js` et `scripts/export-sqlite-to-sql.js` : reprise des comptes de l'ancienne version, qui utilisait SQLite.
 
 Dans l'interface, écris toujours le HTML avec `` UI.html`...` `` : les valeurs insérées sont échappées automatiquement.
 
@@ -48,7 +69,7 @@ Dans l'interface, écris toujours le HTML avec `` UI.html`...` `` : les valeurs 
 npm test
 ```
 
-Les tests de l'API utilisent leur propre base, `agoge_test`, et un faux Open Food Facts. Ils sont ignorés si MySQL n'est pas démarré.
+Les tests de l'API utilisent leur propre base, `agoge_test`, et un faux Open Food Facts. Ils sont ignorés si MySQL n'est pas démarré. GitHub lance tous les tests, avec MariaDB, sur chaque pull request (`.github/workflows/tests.yml`).
 
 ## Sources et licences
 
@@ -58,3 +79,4 @@ Les tests de l'API utilisent leur propre base, `agoge_test`, et un faux Open Foo
 - Produits du commerce : [Open Food Facts](https://fr.openfoodfacts.org), base sous licence ODbL, photos sous licence CC-BY-SA.
 - Polices Barlow, Cinzel et Big Shoulders : SIL Open Font License, voir `public/fonts/LICENSE-OFL.txt`.
 - Icônes : Font Awesome Free (CC BY 4.0), via react-icons.
+- Lecteur de codes-barres : [barcode-detector](https://github.com/Sec-ant/barcode-detector) et [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT), qui contient ZXing-C++ (Apache 2.0). Textes dans `public/vendor/scanner`.

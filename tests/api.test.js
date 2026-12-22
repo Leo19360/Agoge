@@ -72,6 +72,7 @@ test('API', async (t) => {
   try {
     await db.init();
   } catch (e) {
+    if (process.env.CI) throw e; // sur GitHub, des tests ignorés passeraient inaperçus
     return t.skip(`MySQL injoignable : ${e.message}`);
   }
   const base = `http://127.0.0.1:${await listen(server)}/api`;
