@@ -24,11 +24,13 @@ Toutes les pages utilisent la même recherche et la même forme d'aliment, avec 
 
 | Source | Contenu | Utilisée quand |
 | --- | --- | --- |
-| Aliments de référence | 150 aliments bruts, `data/generic_foods_seed.json` | pendant la frappe et dans les recettes |
+| Aliments de référence | 151 aliments, `data/generic_foods_seed.json` | pendant la frappe et dans les recettes |
 | Table `aliments` | produits importés avec `scripts/import-aliments.js`, facultatif | recherche complète, code-barres |
 | Open Food Facts | produits du commerce | recherche complète, code-barres |
 
 Open Food Facts limite le nombre de recherches par minute. L'application ne l'appelle donc que lorsqu'on valide la recherche, et garde les réponses 6 heures. S'il ne répond pas, les aliments d'Agoge restent disponibles.
+
+Les valeurs suivent la règle des étiquettes européennes : les glucides ne contiennent pas les fibres, et les calories valent 4 kcal par gramme de protéines et de glucides, 9 de lipides et 2 de fibres. `npm test` le vérifie pour chaque aliment. Attention, les tables américaines comptent les fibres dans les glucides : il faut les retirer avant d'ajouter un aliment.
 
 Les totaux des recettes sont toujours calculés à partir de leurs ingrédients. Pour ajouter une recette fournie, complète `data/recipes_seed.json` avec des noms présents dans les aliments de référence.
 
@@ -50,7 +52,8 @@ Les tests de l'API utilisent leur propre base, `agoge_test`, et un faux Open Foo
 
 ## Sources et licences
 
-- Valeurs des aliments de référence : Food nutrition data from TempoLife (tempolife.app), CC-BY-4.0, d'après USDA FoodData Central (domaine public).
+- Valeurs des aliments de référence : Food nutrition data from TempoLife (tempolife.app), CC-BY-4.0, d'après USDA FoodData Central (domaine public). Valeurs modifiées : fibres retirées des glucides, calories recalculées.
+- Produits propres à la France (semoule, mozzarella, moutarde, jambon, lardons, lait demi-écrémé, maïs) : table Ciqual 2013, Anses, Licence Ouverte.
 - Produits du commerce : [Open Food Facts](https://fr.openfoodfacts.org), base sous licence ODbL, photos sous licence CC-BY-SA.
 - Polices Barlow, Cinzel et Big Shoulders : SIL Open Font License, voir `public/fonts/LICENSE-OFL.txt`.
 - Icônes : Font Awesome Free (CC BY 4.0), via react-icons.

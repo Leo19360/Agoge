@@ -533,7 +533,8 @@ async function seedSystemUser() {
 // Anciennes entrées de référence remplacées (valeurs fausses ou doublons renommés)
 const OBSOLETE_GENERIC_FOODS = [
   'Saumon frais', 'Escalope de dinde', 'Riz basmati cru',
-  'Monster Ultra', 'Kinder Bueno', 'Pizza Sodebo'
+  'Monster Ultra', 'Kinder Bueno', 'Pizza Sodebo',
+  'Yaourt grec nature', 'Bacon grillé', 'Jambon cuit'
 ];
 
 const GENERIC_FOOD_COLUMNS = [

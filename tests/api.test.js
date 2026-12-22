@@ -145,7 +145,8 @@ test('API', async (t) => {
     assert.equal(unknown.status, 400);
     const mine = await call('POST', '/nutrition/recipes', { name: 'Riz seul', ingredients: [{ name: 'Riz blanc cuit', grams: 200 }] });
     assert.ok(mine.status < 300, JSON.stringify(mine.body));
-    assert.equal(Math.round(mine.body.calories), 260);
+    const rice = (await call('GET', '/nutrition/search?q=riz blanc cuit&scope=quick')).body.foods[0];
+    near(mine.body.calories, rice.calories * 2);
     assert.ok((await call('DELETE', `/nutrition/recipes/${mine.body.id}`)).status < 300);
     const provided = (await call('GET', '/nutrition/recipes')).body[0];
     assert.equal((await call('DELETE', `/nutrition/recipes/${provided.id}`)).status, 404);

@@ -57,12 +57,23 @@ test('seules les images d’Open Food Facts sont acceptées', () => {
   assert.equal(httpsImage('javascript:alert(1)//openfoodfacts.org'), '');
 });
 
-test('table de référence : noms uniques et énergie cohérente avec les macros', () => {
+// Règle des étiquettes européennes (règlement 1169/2011) : glucides hors fibres,
+// et 4 kcal/g de protéines et de glucides, 9 de lipides, 2 de fibres.
+test('table de référence : noms uniques, calories égales au calcul des étiquettes', () => {
   assert.equal(new Set(reference.map((f) => f.name)).size, reference.length);
   for (const food of reference) {
-    if (food.name === 'Bière') continue; // l'énergie vient surtout de l'alcool
-    const fromMacros = food.proteins * 4 + food.carbs * 4 + food.fats * 9;
-    const gap = Math.abs(fromMacros - food.calories);
-    assert.ok(gap <= Math.max(25, food.calories * 0.25), `${food.name} : ${food.calories} kcal, macros ${fromMacros}`);
+    if (['Bière', 'Vinaigre balsamique'].includes(food.name)) continue; // alcool et acides comptent aussi
+    const label = food.proteins * 4 + food.carbs * 4 + food.fats * 9 + (food.fibers || 0) * 2;
+    assert.ok(Math.abs(label - food.calories) <= 1, `${food.name} : ${food.calories} kcal, calcul ${label}`);
+    const total = food.proteins + food.carbs + food.fats + (food.fibers || 0);
+    assert.ok(total <= 101, `${food.name} : ${total} g pour 100 g`);
+    assert.ok((food.sugars || 0) <= food.carbs + 0.3, `${food.name} : plus de sucres que de glucides`);
   }
+});
+
+test('les glucides des aliments de référence ne contiennent pas les fibres', () => {
+  const carbs = Object.fromEntries(reference.map((f) => [f.name, f.carbs]));
+  assert.ok(carbs.Avocat < 3, `Avocat : ${carbs.Avocat} g`);
+  assert.ok(carbs['Graines de chia'] < 10, `Graines de chia : ${carbs['Graines de chia']} g`);
+  assert.ok(carbs['Lentilles cuites'] < 14, `Lentilles cuites : ${carbs['Lentilles cuites']} g`);
 });
