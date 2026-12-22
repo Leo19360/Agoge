@@ -34,7 +34,7 @@ L'inscription est ouverte à tous. Pour protéger la machine, une même connexio
 
 ## Sécurité
 
-Les tests vérifient chacun de ces points :
+Les tests automatiques vérifient ces points, sauf le nettoyage des photos, qui se fait dans le navigateur :
 
 - Toute route de l'API exige une connexion, sauf celles de l'écran d'accueil. Une nouvelle route oubliée fait échouer les tests.
 - Un compte ne peut ni lire, ni modifier, ni effacer les données d'un autre.
