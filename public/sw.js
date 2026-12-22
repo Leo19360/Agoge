@@ -1,6 +1,6 @@
 /* AGOGE - Service worker : l'application s'ouvre même sans réseau.
    Les données de l'API ne passent pas ici, elles sont gérées par js/api.js. */
-const CACHE_NAME = 'agoge-v9';
+const CACHE_NAME = 'agoge-v10';
 const ASSETS = [
   '/',
   '/manifest.json',
@@ -24,6 +24,7 @@ const ASSETS = [
   '/js/charts.js',
   '/js/components/calorieCalculator.js',
   '/js/components/foodPicker.js',
+  '/js/components/reminders.js',
   '/js/pages/home.js',
   '/js/pages/sessions.js',
   '/js/pages/nutrition.js',
@@ -64,5 +65,24 @@ self.addEventListener('fetch', (event) => {
     } catch (e) {
       return (await cache.match(key)) || Response.error();
     }
+  })());
+});
+
+// Rappels envoyés par le serveur (server/push.js)
+self.addEventListener('push', (event) => {
+  const { title = 'Agoge', body = '', url = '/', tag } = event.data ? event.data.json() : {};
+  event.waitUntil(self.registration.showNotification(title, {
+    body, tag, data: { url }, icon: '/icons/icon-192.png', badge: '/icons/mark.png', lang: 'fr'
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const { url } = event.notification.data;
+  event.waitUntil((async () => {
+    const [page] = await self.clients.matchAll({ type: 'window' });
+    if (!page) return self.clients.openWindow(url);
+    await page.focus();
+    return page.navigate(url);
   })());
 });

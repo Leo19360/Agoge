@@ -79,6 +79,9 @@ test('API', async (t) => {
     });
     return { status: res.status, body: await res.json().catch(() => null) };
   }
+  async function signUp(name) {
+    token = (await call('POST', '/auth/register', { name, email: `${name}-${Date.now()}@example.com`, password: 'Motdepasse1' })).body.token;
+  }
   const date = '2026-01-15';
 
   await t.test('inscription sans âge ni taille', async () => {
@@ -188,7 +191,7 @@ test('API', async (t) => {
     assert.deepEqual(bench.suggestion, { action: 'up', weight: 62.5 });
 
     const mine = token;
-    token = (await call('POST', '/auth/register', { name: 'Autre', email: `autre-${Date.now()}@example.com`, password: 'Motdepasse1' })).body.token;
+    await signUp('autre');
     assert.deepEqual((await call('GET', '/sessions/progress')).body, []);
     token = mine;
   });
@@ -224,7 +227,7 @@ test('API', async (t) => {
     assert.equal((await journal(wednesday)).entries.filter((e) => e.meal_type === 'diner').length, 2);
 
     const mine = token;
-    token = (await call('POST', '/auth/register', { name: 'Voisin', email: `voisin-${Date.now()}@example.com`, password: 'Motdepasse1' })).body.token;
+    await signUp('voisin');
     assert.deepEqual((await call('GET', '/meals')).body, []);
     assert.equal((await call('POST', `/meals/${id}/add`, { date: monday })).status, 404);
     assert.equal((await call('DELETE', `/meals/${id}`)).status, 404);
@@ -289,6 +292,69 @@ test('API', async (t) => {
     token = reset.body.token;
     assert.equal((await call('GET', '/auth/profile')).status, 200);
     assert.equal(mails.length, 0, 'aucun e-mail pour une adresse inconnue');
+  });
+
+  await t.test("rappels : un seul envoi par créneau, et rien si c'est déjà noté", async () => {
+    const reminders = require('../server/reminders');
+    await signUp('rappel');
+    const endpoint = 'https://fcm.googleapis.com/fcm/send/essai';
+    const keys = { p256dh: 'BAbcdefghij_-1234567890', auth: 'abcdefghij_-12' };
+    const settings = {
+      workout_enabled: true, workout_time: '18:00', workout_days: '2,4', meal_enabled: true, meal_time: '18:00',
+      weigh_enabled: false, weigh_time: '08:00', weigh_day: 1, hydration_enabled: false, hydration_interval: 120, timezone: 'Europe/Paris'
+    };
+
+    const refused = await call('POST', '/reminders/subscribe', { endpoint: 'https://127.0.0.1/interne', keys });
+    assert.equal(refused.status, 400, 'le serveur ne doit pas écrire à une adresse quelconque');
+    assert.equal((await call('PUT', '/reminders', { ...settings, timezone: 'Mars/Base' })).status, 400);
+    assert.equal((await call('POST', '/reminders/subscribe', { endpoint, keys })).status, 201);
+    assert.equal((await call('PUT', '/reminders', settings)).status, 200);
+    const saved = await call('GET', '/reminders');
+    assert.equal(saved.body.settings.workout_days, '2,4');
+    assert.ok(saved.body.public_key.length > 80);
+    assert.equal(JSON.stringify(saved.body).includes('privateKey'), false);
+
+    const sent = [];
+    const send = async (subscription, message) => { sent.push(`${subscription.endpoint} ${message.tag}`); };
+    const tuesday = new Date('2026-12-22T17:01:00Z'); // 18 h 01 à Paris
+    await reminders.tick(new Date('2026-12-22T16:59:00Z'), send);
+    assert.deepEqual(sent, []);
+    await reminders.tick(tuesday, send);
+    await reminders.tick(tuesday, send);
+    assert.deepEqual(sent, [`${endpoint} workout`, `${endpoint} meal`]);
+
+    sent.length = 0;
+    await call('POST', '/nutrition/entries', { date: '2026-12-24', meal_type: 'diner', food_name: 'Riz', quantity: 100, unit: 'g', calories: 130 });
+    await reminders.tick(new Date('2026-12-24T17:00:00Z'), send);
+    assert.deepEqual(sent, [`${endpoint} workout`]);
+
+    // Appareil désabonné : le service répond 410, on l'oublie
+    await reminders.tick(new Date('2026-12-29T17:00:00Z'), async () => { throw Object.assign(new Error('parti'), { statusCode: 410 }); });
+    sent.length = 0;
+    await reminders.tick(new Date('2026-12-31T17:00:00Z'), send);
+    assert.deepEqual(sent, []);
+  });
+
+  await t.test('export : ses données seulement, sans le mot de passe', async () => {
+    await signUp('export');
+    await call('POST', '/nutrition/entries', { date: '2026-12-22', meal_type: 'dejeuner', food_name: '=1+1;piège', quantity: 150, unit: 'g', calories: 210.5 });
+    await call('POST', '/body/weight', { date: '2026-12-22', weight: 81.4 });
+
+    const file = async (name) => (await fetch(`${base}/export/${name}`, { headers: { authorization: `Bearer ${token}` } })).text();
+    const meals = (await file('repas')).split('\r\n');
+    assert.equal(meals.length, 3, 'un titre, une ligne, une fin de fichier');
+    assert.ok(meals[1].startsWith('2026-12-22;Déjeuner;"\'=1+1;piège";150;g;210,5;'), meals[1]);
+    assert.ok((await file('poids')).endsWith('2026-12-22;81,4\r\n'));
+
+    const everything = await file('tout');
+    assert.equal(/password|token_version/.test(everything), false);
+    const data = JSON.parse(everything);
+    assert.equal(data.weight_entries.length, 1);
+    assert.equal(data.food_entries.length, 1);
+    assert.ok(Array.isArray(data.photos) && Array.isArray(data.sessions));
+    assert.equal((await call('GET', '/export/users')).status, 404);
+    token = '';
+    assert.equal((await call('GET', '/export/tout')).status, 401);
   });
 
   await t.test('les anciens proxys ouverts à tous ont disparu', async () => {

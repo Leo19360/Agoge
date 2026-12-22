@@ -302,6 +302,9 @@ const TABLES = [
     weigh_time VARCHAR(10) NULL,
     hydration_enabled TINYINT(1) DEFAULT 0,
     hydration_interval INT DEFAULT 60,
+    workout_days VARCHAR(20) NULL,
+    weigh_day TINYINT NULL,
+    timezone VARCHAR(64) NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -426,6 +429,33 @@ const TABLES = [
     FOREIGN KEY (meal_id) REFERENCES meals(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  // Réglages du serveur créés au premier usage (clés des notifications)
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    name VARCHAR(50) PRIMARY KEY,
+    value TEXT NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // Un appareil abonné aux rappels par ligne
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    endpoint_hash CHAR(64) NOT NULL UNIQUE,
+    endpoint TEXT NOT NULL,
+    p256dh VARCHAR(200) NOT NULL,
+    auth VARCHAR(200) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS reminders_sent (
+    user_id INT NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    slot VARCHAR(20) NOT NULL,
+    sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, kind, slot),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS password_resets (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -506,6 +536,9 @@ async function migrateV3() {
     ['food_entries', "image_url VARCHAR(500) NULL AFTER source_ref"],
     ['goals', "water_goal INT DEFAULT 2500 AFTER fats"],
     ['goals', "weight_kg DOUBLE NULL AFTER water_goal"],
+    ['notification_settings', "workout_days VARCHAR(20) NULL"],
+    ['notification_settings', "weigh_day TINYINT NULL"],
+    ['notification_settings', "timezone VARCHAR(64) NULL"],
     ['body_measurements', "forearms DOUBLE NULL AFTER arms"],
     ['body_measurements', "calves DOUBLE NULL AFTER thighs"],
     ['body_measurements', "neck DOUBLE NULL AFTER shoulders"]

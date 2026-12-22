@@ -16,6 +16,7 @@ const hash = (password) => bcrypt.hash(password, 10);
 async function change(userId, password) {
   await db.run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', await hash(password), userId);
   await db.run('DELETE FROM password_resets WHERE user_id = ?', userId);
+  await db.run('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
 }
 
 // Seule l'empreinte du jeton est gardée en base : une fuite de la base ne donne pas de lien utilisable

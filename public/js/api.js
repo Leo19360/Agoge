@@ -21,7 +21,7 @@ const API = (() => {
     constructor(message, status) { super(message); this.status = status; }
   }
 
-  async function send(path, { method = 'GET', body } = {}) {
+  async function send(path, { method = 'GET', body, as } = {}) {
     const headers = {};
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -33,6 +33,7 @@ const API = (() => {
     } catch (e) {
       throw new ApiError('Pas de connexion au serveur', 0);
     }
+    if (res.ok && as === 'blob') return res.blob();
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
     if (res.status === 401 && token) {
@@ -110,6 +111,7 @@ const API = (() => {
     // Les autres appareils sont déconnectés ; celui-ci reçoit un nouveau jeton
     changePassword: async (data) => setToken((await send('/api/auth/password', { method: 'PUT', body: data })).token),
     updateProfile: (data) => send('/api/auth/profile', { method: 'PUT', body: data }),
+    exportFile: (name) => send(`/api/export/${name}`, { as: 'blob' }),
 
     sessions: {
       list: () => get('/api/sessions'),
@@ -152,6 +154,14 @@ const API = (() => {
       remove: (id) => send(`/api/meals/${id}`, { method: 'DELETE' }),
       add: (id, data) => write('POST', `/api/meals/${id}/add`, data),
       copy: (data) => write('POST', '/api/meals/copy', data)
+    },
+
+    reminders: {
+      get: () => send('/api/reminders'),
+      save: (data) => send('/api/reminders', { method: 'PUT', body: data }),
+      subscribe: ({ endpoint, keys }) => send('/api/reminders/subscribe', { method: 'POST', body: { endpoint, keys } }),
+      unsubscribe: (endpoint) => send('/api/reminders/unsubscribe', { method: 'POST', body: { endpoint } }),
+      test: () => send('/api/reminders/test', { method: 'POST', body: {} })
     },
 
     body: {

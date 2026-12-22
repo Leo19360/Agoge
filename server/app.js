@@ -12,6 +12,8 @@ const sessionRoutes = require('./routes/sessions');
 const nutritionRoutes = require('./routes/nutrition');
 const mealRoutes = require('./routes/meals');
 const bodyRoutes = require('./routes/body');
+const reminderRoutes = require('./routes/reminders');
+const exportRoutes = require('./routes/export');
 
 const app = express();
 
@@ -100,6 +102,8 @@ app.use('/api/sessions', sessionRoutes);
 app.use('/api/nutrition', nutritionRoutes);
 app.use('/api/meals', mealRoutes);
 app.use('/api/body', bodyRoutes);
+app.use('/api/reminders', reminderRoutes);
+app.use('/api/export', exportRoutes);
 
 // 404 pour l'API
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route not found' }));

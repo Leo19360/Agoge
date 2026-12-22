@@ -68,6 +68,7 @@ const App = (() => {
     $('app').hidden = false;
     renderRoute();
     sync();
+    Reminders.sync().catch(() => {});
   }
 
   function checkPasswords(data) {
