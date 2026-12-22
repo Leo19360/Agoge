@@ -3,6 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const db = require('../db');
 const validators = require('../validators');
+const { getEnv } = require('../config');
 const { authMiddleware } = require('./auth');
 
 const { body, param, validationResult } = require('express-validator');
@@ -16,6 +17,20 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => cb(null, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(file.mimetype))
 });
+
+// Place des photos dans la base, en octets : par compte, puis pour tout le site.
+// Sans limite, quelques comptes suffiraient à remplir le disque du serveur.
+const ACCOUNT_QUOTA = 100 * 1024 * 1024;
+const SITE_QUOTA = (Number(getEnv('PHOTOS_MAX_MB')) || 2000) * 1024 * 1024;
+
+async function photoQuotaError(userId, size) {
+  const { site, account } = await db.get(
+    'SELECT COALESCE(SUM(LENGTH(photo_data)), 0) AS site, COALESCE(SUM(IF(user_id = ?, LENGTH(photo_data), 0)), 0) AS account FROM photos', userId
+  );
+  if (Number(account) + size > ACCOUNT_QUOTA) return 'Tu as atteint la limite de 100 Mo de photos. Supprime une ancienne photo pour en ajouter une.';
+  if (Number(site) + size > SITE_QUOTA) return "Il n'y a plus de place pour les photos sur ce serveur";
+  return '';
+}
 
 // --- POIDS ---
 router.get('/weight', async (req, res) => {
@@ -128,6 +143,8 @@ router.get('/photos', async (req, res) => {
 router.post('/photos', upload.single('photo'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Photo requise (JPEG, PNG, WebP ou HEIC)' });
   try {
+    const refusal = await photoQuotaError(req.userId, req.file.size);
+    if (refusal) return res.status(413).json({ error: refusal });
     const date = db.normalizeDate(req.body.date) || new Date().toISOString().slice(0, 10);
     const info = await db.run(
       'INSERT INTO photos (user_id, date, photo_data, photo_mime) VALUES (?,?,?,?)',

@@ -26,6 +26,12 @@ Trois fonctions dépendent de la façon dont le site est ouvert ou réglé :
 | Scan des codes-barres | Le site ouvert en https, ou sur `localhost`. |
 | Rappels | Le site ouvert en https, et le serveur allumé à l'heure du rappel. Sur iPhone (iOS 16.4 ou plus récent), Agoge doit être ajouté à l'écran d'accueil. |
 
+## Mettre en ligne depuis chez soi
+
+Un tunnel Cloudflare relie le nom de domaine au serveur sans ouvrir de port sur la box. Le domaine doit être géré par un compte Cloudflare, gratuit. Dans `.env`, règle alors `NODE_ENV=production`, `CORS_ORIGINS` et `APP_URL` avec l'adresse du site.
+
+L'inscription est ouverte à tous. Pour protéger la machine, une même connexion crée au plus 10 comptes par heure, un compte garde au plus 100 Mo de photos, et tous les comptes ensemble 2 Go (`PHOTOS_MAX_MB`).
+
 ## Sauvegarder et restaurer
 
 Le serveur sauvegarde la base chaque jour à partir de 3 h, ou dès qu'il démarre s'il était éteint la nuit. Il garde les 14 dernières copies dans le dossier `backups`. Une copie posée sur le même disque que la base disparaît avec lui : règle `BACKUP_DIR` dans `.env` vers un autre disque.

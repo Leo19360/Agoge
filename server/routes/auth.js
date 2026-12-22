@@ -11,6 +11,9 @@ const mailer = require('../mailer');
 
 const router = express.Router();
 
+// L'application envoie une image de 320 px, d'environ 30 Ko
+const MAX_AVATAR = 1024 * 1024;
+
 // JWT_SECRET : en production, il devrait être défini via l'environnement,
 // mais un fallback local stable évite les blocages si la variable n'a pas encore été injectée.
 
@@ -38,6 +41,17 @@ const authLimiter = rateLimit({
 });
 
 // Chaque demande de lien peut envoyer un e-mail : toutes comptent, même réussies
+// Freine les robots qui créent des comptes en série : 10 comptes par heure et par IP.
+// Les essais ratés sont déjà comptés par authLimiter.
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  skipFailedRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Trop de comptes créés depuis cette connexion, réessaie dans une heure' }
+});
+
 const resetLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 5,
@@ -72,7 +86,7 @@ function validateOptionalInt(val, min, max) {
 }
 
 // Inscription enrichie
-router.post('/register', authLimiter, [
+router.post('/register', authLimiter, registerLimiter, [
   body('email').isEmail().normalizeEmail(),
   body('password').isLength({ min: 8 }),
   body('name').trim().notEmpty().isLength({ max: 255 }),
@@ -277,6 +291,7 @@ router.put('/profile', authMiddleware, async (req, res) => {
     // Photo de profil optionnelle (data URL ou null pour supprimer)
     if (photo !== undefined) {
       if (typeof photo === 'string' && photo.startsWith('data:image')) {
+        if (photo.length > MAX_AVATAR) return res.status(400).json({ error: 'La photo de profil est trop lourde' });
         const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(photo);
         if (m) {
           await db.run('UPDATE users SET photo_data = ?, photo_mime = ? WHERE id = ?', Buffer.from(m[2], 'base64'), m[1], req.userId);

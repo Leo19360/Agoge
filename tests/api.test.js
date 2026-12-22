@@ -56,6 +56,7 @@ test('API', async (t) => {
   process.env.OFF_BASE_URL = `http://127.0.0.1:${await listen(offServer)}`;
   const smtpPort = await listen(smtpServer);
   process.env.SMTP_URL = process.env.MAIL_FROM = process.env.APP_URL = '';
+  process.env.PHOTOS_MAX_MB = '1';
   process.env.DB_NAME = process.env.DB_TEST_NAME || 'agoge_test';
   process.env.DATABASE_URL = process.env.MYSQL_URL = process.env.MYSQL_DATABASE_URL = '';
   const backupDir = process.env.BACKUP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agoge-'));
@@ -397,9 +398,38 @@ test('API', async (t) => {
     assert.ok(files.includes(path.basename(file)) && files.includes('agoge-manuelle-2024-01-01-08-00-00.sql.gz'));
   });
 
+  await t.test('photos : la place est limitée', async () => {
+    await db.run('DELETE FROM photos');
+    await signUp('photos');
+    const upload = async () => {
+      const form = new FormData();
+      form.append('photo', new Blob([Buffer.alloc(600 * 1024)], { type: 'image/jpeg' }), 'photo.jpg');
+      const res = await fetch(`${base}/body/photos`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form });
+      return res.status;
+    };
+    assert.equal(await upload(), 201);
+    assert.equal(await upload(), 413, 'le test règle la limite du site à 1 Mo');
+    const [photo] = (await call('GET', '/body/photos')).body;
+    await call('DELETE', `/body/photos/${photo.id}`);
+    assert.equal(await upload(), 201, 'supprimer une photo libère sa place');
+    await db.run('DELETE FROM photos');
+    const avatar = `data:image/jpeg;base64,${'A'.repeat(1024 * 1024)}`;
+    assert.equal((await call('PUT', '/auth/profile', { photo: avatar })).status, 400);
+  });
+
   await t.test('les anciens proxys ouverts à tous ont disparu', async () => {
     const res = await fetch(`${base}/proxy-image?url=http://127.0.0.1/`);
     assert.ok(!(res.headers.get('content-type') || '').startsWith('image/'));
     assert.notEqual(res.status, 200);
+  });
+
+  await t.test('inscriptions en série : au plus 10 comptes par heure et par IP', async () => {
+    const statuses = [];
+    for (let i = 0; i <= 10; i++) {
+      const email = `serie-${i}-${Date.now()}@example.com`;
+      statuses.push((await call('POST', '/auth/register', { name: 'Robot', email, password: 'Motdepasse1' })).status);
+    }
+    assert.equal(statuses.at(-1), 429);
+    assert.ok(statuses.every((status) => status === 201 || status === 429), statuses.join());
   });
 });
