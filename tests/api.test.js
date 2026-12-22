@@ -201,6 +201,19 @@ test('API', async (t) => {
     assert.equal(saved.waist, null);
   });
 
+  await t.test("objectifs : le poids du calcul est gardé, l'activité rejoint le profil", async () => {
+    await call('POST', '/body/weight', { date, weight: 80 });
+    await call('PUT', '/nutrition/goals', { calories: 2759, proteins: 144, carbs: 356, fats: 84, weight_kg: 80 });
+    const journal = (await call('GET', `/nutrition/entries?date=${date}`)).body;
+    assert.equal(journal.goal.weight_kg, 80);
+    assert.equal(journal.current_weight, 80);
+    await call('PUT', '/nutrition/goals', { calories: 2500, proteins: 140, carbs: 300, fats: 80, weight_kg: null });
+    assert.equal((await call('GET', `/nutrition/entries?date=${date}`)).body.goal.weight_kg, null);
+
+    assert.equal((await call('PUT', '/auth/profile', { activity: '1.725' })).body.activity, '1.725');
+    assert.equal((await call('PUT', '/auth/profile', { activity: '99' })).body.activity, '1.725', 'valeur inconnue ignorée');
+  });
+
   await t.test('changer son mot de passe déconnecte les autres appareils', async () => {
     const email = `mdp-${Date.now()}@example.com`;
     const oldToken = token = (await call('POST', '/auth/register', { name: 'Mdp', email, password: 'Motdepasse1' })).body.token;

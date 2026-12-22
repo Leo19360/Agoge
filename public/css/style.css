@@ -565,7 +565,7 @@ body:has(#rest-timer:not([hidden])) #view { padding-bottom: calc(var(--nav-h) + 
 .facts dt { color: var(--dim); }
 details { margin-top: 14px; }
 summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
-.sheet .note { margin-top: 14px; }
+.sheet .note, .panel > .note { margin-top: 14px; }
 .picker-results .note { margin: 0; }
 .ingredients { margin: 12px 0; }
 .ingredients li { display: flex; align-items: center; gap: 14px; min-height: 42px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }

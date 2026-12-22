@@ -232,21 +232,10 @@ async function computeImc(userId, user) {
   return Math.round((w / (hM * hM)) * 10) / 10;
 }
 
-// Estimation du métabolisme de base (Mifflin-St Jeor) + objectif calorique
-function estimateTargetCalories(user) {
-  if (!user || !user.weight) return null;
-  const kg = Number(user.weight);
-  const cm = Number(user.height) || 170;
-  const age = Number(user.age);
-  if (!kg || !cm || !age) return null;
-  const isMale = user.sex === 'male' || user.sex === 'M' || user.sex === 'homme' || user.sex === 'Homme';
-  let bmr = 10 * kg + 6.25 * cm - 5 * age;
-  bmr += isMale ? 5 : -161;
-  const factor = user.goal === 'prise_masse' ? 1.15 : user.goal === 'seche' ? 1.12 : user.goal === 'force' ? 1.15 : 1.12;
-  return Math.round(bmr * factor);
-}
+// Niveaux d'activité du calculateur d'objectifs
+const ACTIVITY_LEVELS = ['1.2', '1.375', '1.55', '1.725', '1.9'];
 
-// Profil (avec IMC, objectif calorique estimé, photo)
+// Profil (avec IMC, objectifs, photo)
 router.get('/profile', authMiddleware, async (req, res) => {
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
@@ -260,10 +249,6 @@ router.get('/profile', authMiddleware, async (req, res) => {
     }
     profile.imc = imc;
     profile.current_weight = lastWeight ? Number(lastWeight.weight) : null;
-    profile.estimated_calories = estimateTargetCalories({
-      ...user,
-      weight: lastWeight ? Number(lastWeight.weight) : null
-    });
     profile.goals = goals || null;
     res.json(profile);
   } catch (e) {
@@ -273,7 +258,7 @@ router.get('/profile', authMiddleware, async (req, res) => {
 
 // Mise à jour du profil (texte + photo base64 optionnelle)
 router.put('/profile', authMiddleware, async (req, res) => {
-  const { name, first_name, birth_date, sex, age, height, goal, photo, theme } = req.body;
+  const { name, first_name, birth_date, sex, age, height, goal, photo, theme, activity } = req.body;
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
     if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
@@ -284,9 +269,10 @@ router.put('/profile', authMiddleware, async (req, res) => {
     const validSex = (sex !== undefined && sex !== null) ? (['male', 'female', 'M', 'F', 'homme', 'femme', null, ''].includes(sex) ? (sex || null) : user.sex) : user.sex;
 
     await db.run(
-      `UPDATE users SET name = ?, first_name = ?, birth_date = ?, sex = ?, age = ?, height = ?, goal = ?, theme = ? WHERE id = ?`,
+      `UPDATE users SET name = ?, first_name = ?, birth_date = ?, sex = ?, age = ?, height = ?, goal = ?, theme = ?, activity = ? WHERE id = ?`,
       name ?? user.name, first_name ?? user.first_name, birth_date ?? user.birth_date, validSex,
-      validAge, validHeight, goal ?? user.goal, theme ?? user.theme, req.userId
+      validAge, validHeight, goal ?? user.goal, theme ?? user.theme,
+      ACTIVITY_LEVELS.includes(activity) ? activity : user.activity, req.userId
     );
     // Photo de profil optionnelle (data URL ou null pour supprimer)
     if (photo !== undefined) {

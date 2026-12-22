@@ -161,6 +161,7 @@ const TABLES = [
     photo_mime VARCHAR(50) NULL,
     theme VARCHAR(20) NULL,
     token_version INT NOT NULL DEFAULT 0,
+    activity VARCHAR(10) NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -230,6 +231,7 @@ const TABLES = [
     carbs DOUBLE DEFAULT 0,
     fats DOUBLE DEFAULT 0,
     water_goal INT DEFAULT 2500,
+    weight_kg DOUBLE NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -467,6 +469,7 @@ async function migrateV3() {
     ['users', "photo_mime VARCHAR(50) NULL AFTER photo_data"],
     ['users', "theme VARCHAR(20) NULL AFTER photo_mime"],
     ['users', "token_version INT NOT NULL DEFAULT 0 AFTER theme"],
+    ['users', "activity VARCHAR(10) NULL AFTER token_version"],
     ['sessions', "duration_min INT NULL AFTER is_template"],
     ['sessions', "volume DOUBLE DEFAULT 0 AFTER duration_min"],
     ['sessions', "total_sets INT DEFAULT 0 AFTER volume"],
@@ -477,6 +480,7 @@ async function migrateV3() {
     ['food_entries', "source_ref VARCHAR(255) NULL AFTER source"],
     ['food_entries', "image_url VARCHAR(500) NULL AFTER source_ref"],
     ['goals', "water_goal INT DEFAULT 2500 AFTER fats"],
+    ['goals', "weight_kg DOUBLE NULL AFTER water_goal"],
     ['body_measurements', "forearms DOUBLE NULL AFTER arms"],
     ['body_measurements', "calves DOUBLE NULL AFTER thighs"],
     ['body_measurements', "neck DOUBLE NULL AFTER shoulders"]

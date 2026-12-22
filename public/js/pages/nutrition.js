@@ -48,7 +48,16 @@ const NutritionPage = (() => {
       </section>`;
   }
 
-  function draw({ entries, totals, goal, recipes, stats, water }) {
+  // Les objectifs calculés dépendent du poids : au-delà de 2 kg d'écart, ils ne sont plus justes
+  function weightChangeHtml(goal, weight) {
+    const change = goal.weight_kg && weight ? weight - goal.weight_kg : 0;
+    if (Math.abs(change) < 2) return '';
+    return html`
+      <p class="note">${icon('weightScale')} <span>Ton poids a ${change > 0 ? 'augmenté' : 'baissé'} de ${num(Math.abs(change), 1)} kg depuis ton dernier calcul.
+        <button type="button" class="link" data-act="goals:calculate">Recalculer mes objectifs</button></span></p>`;
+  }
+
+  function draw({ entries, totals, goal, recipes, stats, water, current_weight }) {
     const others = entries.filter((e) => !FoodPicker.MEALS.some(([id]) => id === e.meal_type));
     return html`
       <header class="page-head">
@@ -98,7 +107,7 @@ const NutritionPage = (() => {
               <button type="button" class="link" data-act="goals:edit">Objectifs</button>
             </div>
             ${UI.daySummary(totals, goal)}
-            ${goal && goal.calories > 0 ? '' : html`<button type="button" class="btn btn-block" data-act="goals:edit">Définir mes objectifs</button>`}
+            ${goal && goal.calories > 0 ? weightChangeHtml(goal, current_weight) : html`<button type="button" class="btn btn-primary btn-block" data-act="goals:calculate">Calculer mes objectifs</button>`}
           </section>
           ${water ? UI.waterPanel(water, date) : ''}
           ${stats ? html`
@@ -222,6 +231,13 @@ const NutritionPage = (() => {
   const redrawDraft = () => UI.setHtml(draft.dialog.querySelector('.draft'), draftHtml());
 
   // ---------- OBJECTIFS ----------
+  async function saveGoals(goals) {
+    await API.nutrition.setGoals(goals);
+    UI.closeAllModals();
+    toast('Objectifs enregistrés');
+    return App.refresh();
+  }
+
   async function editGoals() {
     const goal = (state && state.goal) || {};
     const field = (label, name, value) => html`
@@ -229,6 +245,7 @@ const NutritionPage = (() => {
     const dialog = UI.modal('Objectifs du jour', html`
       <button type="button" class="btn btn-block" data-calc>${icon('sliders')} Calculer mes besoins</button>
       <form class="stack" data-submit="goals:save">
+        <input type="hidden" name="weight_kg" value="${goal.weight_kg}">
         ${field('Calories (kcal)', 'calories', goal.calories)}
         <div class="field-row field-row-3">
           ${field('Protéines (g)', 'proteins', goal.proteins)}
@@ -242,6 +259,8 @@ const NutritionPage = (() => {
         for (const [key, value] of Object.entries(result)) dialog.querySelector(`[name="${key}"]`).value = value;
       });
     });
+    // Un nombre retouché à la main ne vient plus du calcul
+    dialog.querySelector('form').addEventListener('input', () => { dialog.querySelector('[name="weight_kg"]').value = ''; });
   }
 
   on({
@@ -318,12 +337,17 @@ const NutritionPage = (() => {
     },
 
     'goals:edit': () => editGoals(),
-    'goals:save': async (data) => {
-      await API.nutrition.setGoals(Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value) || 0])));
-      UI.closeAllModals();
-      toast('Objectifs enregistrés');
-      return App.refresh();
-    },
+    'goals:calculate': () => CalorieCalculator.open(async (goals) => {
+      try {
+        await saveGoals(goals);
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    }),
+    'goals:save': ({ weight_kg, ...data }) => saveGoals({
+      ...Object.fromEntries(Object.entries(data).map(([key, value]) => [key, parse(value) || 0])),
+      weight_kg: parse(weight_kg)
+    }),
 
     'water:add': async ({ ml, date: day }) => {
       saved(await API.nutrition.addWater({ amount_ml: Number(ml), date: day }), `${ml} ml ajoutés`);
