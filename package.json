@@ -9,6 +9,8 @@
     "test": "node --test",
     "icons": "node scripts/generate-icons.js",
     "scanner": "node scripts/copy-scanner.js",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore-backup.js",
     "reset-password": "node scripts/reset-password.js"
   },
   "keywords": [

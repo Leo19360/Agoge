@@ -5,6 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
 
 const OFF_PRODUCTS = {
   '3017620422003': {
@@ -54,12 +58,14 @@ test('API', async (t) => {
   process.env.SMTP_URL = process.env.MAIL_FROM = process.env.APP_URL = '';
   process.env.DB_NAME = process.env.DB_TEST_NAME || 'agoge_test';
   process.env.DATABASE_URL = process.env.MYSQL_URL = process.env.MYSQL_DATABASE_URL = '';
+  const backupDir = process.env.BACKUP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agoge-'));
   const db = require('../server/db');
   const server = http.createServer(require('../server/app'));
   t.after(async () => {
     server.close();
     offServer.close();
     smtpServer.close();
+    fs.rmSync(backupDir, { recursive: true });
     await db.close();
   });
 
@@ -355,6 +361,39 @@ test('API', async (t) => {
     assert.equal((await call('GET', '/export/users')).status, 404);
     token = '';
     assert.equal((await call('GET', '/export/tout')).status, 401);
+  });
+
+  await t.test('sauvegarde : la base revient exactement dans son état, photos comprises', async () => {
+    const backup = require('../server/backup');
+    await signUp('sauvegarde');
+    const { id } = (await call('GET', '/auth/profile')).body;
+    const tricky = "L'été \\ \"cité\"; DROP\n\r\u2028 😀";
+    const image = Buffer.from([0, 255, 39, 10, 92, 26, 13]);
+    await db.run('UPDATE users SET first_name = ? WHERE id = ?', tricky, id);
+    await db.run('INSERT INTO photos (user_id, date, photo_data, photo_mime) VALUES (?,?,?,?)', id, date, image, 'image/jpeg');
+
+    const file = await backup.save();
+    await db.run('DELETE FROM users WHERE id = ?', id);
+    await db.run('DROP TABLE meal_items');
+    await backup.restore(file);
+
+    assert.equal((await db.get('SELECT first_name FROM users WHERE id = ?', id)).first_name, tricky);
+    assert.deepEqual((await db.get('SELECT photo_data FROM photos WHERE user_id = ?', id)).photo_data, image);
+    assert.equal((await call('GET', '/meals')).status, 200);
+
+    // Un fichier coupé en route ne doit rien effacer
+    const text = zlib.gunzipSync(fs.readFileSync(file)).toString();
+    fs.writeFileSync(file, zlib.gzipSync(text.slice(0, text.length / 2)));
+    await assert.rejects(backup.restore(file), /incomplet/);
+    assert.ok(await db.get('SELECT id FROM users WHERE id = ?', id));
+
+    // Rotation : 14 sauvegardes quotidiennes, et jamais celles faites à la main
+    for (let i = 1; i <= 20; i++) fs.writeFileSync(path.join(backupDir, `agoge-2025-01-${String(i).padStart(2, '0')}.sql.gz`), '');
+    fs.writeFileSync(path.join(backupDir, 'agoge-manuelle-2024-01-01-08-00-00.sql.gz'), '');
+    await backup.prune();
+    const files = fs.readdirSync(backupDir);
+    assert.equal(files.filter((name) => /^agoge-\d/.test(name)).length, 14);
+    assert.ok(files.includes(path.basename(file)) && files.includes('agoge-manuelle-2024-01-01-08-00-00.sql.gz'));
   });
 
   await t.test('les anciens proxys ouverts à tous ont disparu', async () => {

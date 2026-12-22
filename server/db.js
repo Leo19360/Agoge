@@ -116,6 +116,16 @@ async function run(sql, ...params) {
   return { lastInsertRowid: result.insertId, changes: result.affectedRows };
 }
 
+// Connexion réservée à une seule tâche, fermée ensuite : ses réglages ne débordent pas sur les autres requêtes
+async function withConnection(task) {
+  const conn = await getPool().getConnection();
+  try {
+    return await task(conn);
+  } finally {
+    conn.destroy();
+  }
+}
+
 function sanitizeText(value, { maxLength = 255, allowEmpty = true } = {}) {
   if (value === null || value === undefined) return allowEmpty ? null : null;
   const str = String(value).trim();
@@ -702,6 +712,7 @@ module.exports = {
   get,
   all,
   run,
+  withConnection,
   pool: getPool,
   init,
   close,
