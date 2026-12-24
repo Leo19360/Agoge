@@ -37,26 +37,35 @@ function listenWithFallback(port) {
   });
 }
 
-// Démarre le serveur même si la base n'est pas encore disponible,
-// afin d'éviter un crash total en production si MySQL met un peu de temps à répondre.
+// MySQL peut tarder, par exemple juste après l'allumage de l'ordinateur : on réessaie, de plus en plus
+// espacé, jusqu'à ce que les tables et les aliments de référence soient prêts.
+const RETRY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
+
+async function prepareDatabase() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.init();
+      console.log('✅ Base de données prête');
+      return;
+    } catch (err) {
+      const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+      console.warn(`⚠️ MySQL ne répond pas (${err.code || err.message}). Nouvel essai dans ${delay / 1000} s.`);
+      await new Promise((resolve) => { setTimeout(resolve, delay); });
+    }
+  }
+}
+
+// Le site s'ouvre tout de suite : une base déjà en service répond pendant qu'on la vérifie.
 async function startServer() {
   try {
-    await db.init();
-    console.log('✅ Base de données prête');
-  } catch (err) {
-    console.error('⚠️ Impossible de se connecter à MySQL au démarrage :', err.message);
-    console.warn('Le serveur continuera malgré cela et les routes API répondront avec une erreur si la base reste indisponible.');
-  }
-
-  try {
     await listenWithFallback(DEFAULT_PORT);
-    reminders.start();
-    backup.start();
   } catch (err) {
     console.error('❌ Impossible de démarrer le serveur :', err.message);
     process.exit(1);
   }
+  await prepareDatabase();
+  reminders.start();
+  backup.start();
 }
 
 startServer();
-

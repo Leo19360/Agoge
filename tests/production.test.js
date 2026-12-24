@@ -27,7 +27,11 @@ function start(env) {
     child.stdout.on('data', () => { if (output.includes('server running')) resolve(); });
     exit.then(({ output: log }) => reject(new Error(log)));
   });
-  return { child, exit, ready };
+  const logged = async (pattern) => {
+    for (let i = 0; i < 200 && !pattern.test(output); i++) await new Promise((resolve) => { setTimeout(resolve, 50); });
+    assert.match(output, pattern);
+  };
+  return { child, exit, ready, logged };
 }
 
 test('en production, un secret absent ou trop court empêche le démarrage', async () => {
@@ -49,6 +53,9 @@ test('en production : https obligatoire, et accès depuis cette machine seulemen
   const secure = await get({ 'x-forwarded-proto': 'https' });
   assert.equal(secure.status, 200);
   assert.match(secure.headers.get('strict-transport-security'), /max-age=31536000/);
+
+  // MySQL ne répond pas (port 1) : le site s'ouvre quand même, et réessaie seul
+  await server.logged(/(Nouvel essai dans[\s\S]*){2}/);
 
   const lan = Object.values(os.networkInterfaces()).flat().find((address) => !address.internal && address.family === 'IPv4');
   if (lan) {

@@ -75,6 +75,7 @@ function getPool() {
       ...config,
       waitForConnections: true,
       connectionLimit: 10,
+      connectTimeout: 20000, // 10 s ne suffisent pas toujours quand le disque de la base est très occupé
       charset: 'utf8mb4_unicode_ci',
       dateStrings: true,
       // Un objet envoyé à la place d'un texte reste un texte : il ne peut pas désigner une colonne
@@ -497,6 +498,7 @@ async function migratePhotosColumn() {
       console.log('✅ Migration photos : colonnes photo_data ajoutées');
     }
   } catch (e) {
+    if (e.fatal) throw e; // MySQL injoignable : init() doit échouer pour être relancé
     console.warn('⚠️  Migration photos ignorée :', e.message);
   }
 }
@@ -514,6 +516,7 @@ async function migrateSessionsColumns() {
       await getPool().query(sql);
       console.log('✅ Migration séances : colonne ajoutée');
     } catch (e) {
+      if (e.fatal) throw e;
       // Colonne déjà présente : on ignore
     }
   }
@@ -533,7 +536,10 @@ async function addColumnIfMissing(table, definition) {
       await getPool().query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
       console.log(`✅ Migration v3 : ${table}.${col[0]} ajouté`);
     }
-  } catch (e) { /* table inexistante etc. */ }
+  } catch (e) {
+    if (e.fatal) throw e;
+    // Table inexistante, etc.
+  }
 }
 
 async function migrateV3() {
@@ -605,6 +611,7 @@ async function seedExerciseLibrary() {
     }
     console.log('✅ Seed librairie : exercices par défaut ajoutés');
   } catch (e) {
+    if (e.fatal) throw e; // MySQL injoignable : init() doit échouer pour être relancé
     console.warn('⚠️  Seed librairie ignoré :', e.message);
   }
 }
@@ -620,6 +627,7 @@ async function seedSystemUser() {
     );
     console.log('✅ Seed users : compte système ajouté');
   } catch (e) {
+    if (e.fatal) throw e; // MySQL injoignable : init() doit échouer pour être relancé
     console.warn('⚠️  Seed users ignoré :', e.message);
   }
 }
@@ -648,6 +656,7 @@ async function seedGenericFoods() {
     await getPool().query('DELETE FROM generic_foods WHERE name IN (?)', [OBSOLETE_GENERIC_FOODS]);
     console.log(`✅ Seed nutrition : ${rows.length} aliments de référence`);
   } catch (e) {
+    if (e.fatal) throw e; // MySQL injoignable : init() doit échouer pour être relancé
     console.warn('⚠️  Seed nutrition ignoré :', e.message);
   }
 }
@@ -688,6 +697,7 @@ async function seedRecipes() {
     }
     console.log('✅ Seed nutrition : recettes calculées depuis leurs ingrédients');
   } catch (e) {
+    if (e.fatal) throw e; // MySQL injoignable : init() doit échouer pour être relancé
     console.warn('⚠️  Seed recettes ignoré :', e.message);
   }
 }
@@ -705,6 +715,7 @@ async function close() {
 }
 
 // Initialise la base + les tables
+// Peut être relancé sans risque : chaque étape vérifie ce qui existe déjà.
 async function init() {
   await ensureDatabase();
   for (const sql of TABLES) {
