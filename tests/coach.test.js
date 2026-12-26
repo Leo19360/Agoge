@@ -215,6 +215,9 @@ test('espace coach', async (t) => {
     assert.deepEqual(pushes, [{ userId: coach.id, title: 'Agoge', body: 'Nouveau message', url: '/#/coach', tag: 'chat' }], 'rien à l’athlète, qui lit la discussion');
 
     assert.equal((await ok(coach, 'GET', '/coach/unread')).count, 1);
+    const [shown] = (await ok(coach, 'GET', '/coach')).athletes;
+    const { messages } = await ok(coach, 'GET', `/coach/links/${link}/messages`);
+    assert.equal(shown.last_at, messages[messages.length - 1].created_at, 'heure du dernier message');
     await ok(coach, 'PUT', `/coach/links/${link}/read`, { message: id });
     assert.deepEqual(await ok(coach, 'GET', '/coach/unread'), { links: 1, count: 0 });
   });

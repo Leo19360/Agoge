@@ -131,11 +131,12 @@ async function athleteLink(req) {
   return link;
 }
 
-// Messages reçus et pas encore lus, par lien
+// Messages reçus et pas encore lus, et heure du dernier message, par lien
 const unreadByLink = (userId) => db.all(
   `SELECT l.id, l.coach_id, l.created_at AS since, l.athlete_id, ${NAME} AS name,
      (SELECT COUNT(*) FROM coach_messages m WHERE m.link_id = l.id AND m.sender_id <> ? AND m.withdrawn = 0
-        AND m.id > IF(l.coach_id = ?, l.coach_read_id, l.athlete_read_id)) AS unread
+        AND m.id > IF(l.coach_id = ?, l.coach_read_id, l.athlete_read_id)) AS unread,
+     (SELECT UNIX_TIMESTAMP(MAX(m.created_at)) FROM coach_messages m WHERE m.link_id = l.id) AS last_at
    FROM coach_links l JOIN users u ON u.id = IF(l.coach_id = ?, l.athlete_id, l.coach_id)
    WHERE l.coach_id = ? OR l.athlete_id = ? ORDER BY name, l.id`,
   userId, userId, userId, userId, userId
@@ -143,7 +144,7 @@ const unreadByLink = (userId) => db.all(
 
 router.get('/', handle([], async (req, res) => {
   const links = (await unreadByLink(req.userId)).map((l) => ({
-    id: l.id, name: l.name, since: l.since, unread: Number(l.unread), role: l.coach_id === req.userId ? 'coach' : 'athlete'
+    id: l.id, name: l.name, since: l.since, unread: Number(l.unread), last_at: l.last_at, role: l.coach_id === req.userId ? 'coach' : 'athlete'
   }));
   const invites = await db.all('SELECT id, UNIX_TIMESTAMP(expires_at) AS expires_at FROM coach_invites WHERE coach_id = ? AND expires_at > NOW() ORDER BY id', req.userId);
   const current = await goals.forDate(req.userId, db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10));

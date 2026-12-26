@@ -10,6 +10,7 @@ const CoachPage = (() => {
   let chat = null;       // discussion affichée
   let draft = null;      // repas en préparation
   let pendingCode = '';  // code de secours affiché, pas encore confirmé
+  let afterOpen = null;  // envoi choisi sur la page Coaching, à préparer une fois la discussion ouverte
 
   const goal = (values) => `${num(values.calories)} kcal · P ${num(values.proteins)}, G ${num(values.carbs)}, L ${num(values.fats)}`;
   const plural = (count, word) => `${num(count)} ${word}${count > 1 ? 's' : ''}`;
@@ -22,74 +23,205 @@ const CoachPage = (() => {
     const [status, links] = await Promise.all([ChatKeys.status(), API.coach.overview(UI.today())]);
     overview = links;
     invited = links.invites.length > 0;
-    return { status, ...links };
+    if (!links.coach) return { status, ...links };
+    const [all, { totals }] = await Promise.all([API.sessions.list(), API.nutrition.entries(UI.today())]);
+    return { status, ...links, totals, sessions: all.filter((s) => s.coach_link_id === links.coach.id && Number(s.is_template)) };
   }
 
   function render(code) {
+    afterOpen = null;
     refreshBadge();
     const page = UI.view('coach', loadOverview, draw);
     if (code) page.then(() => { if (overview) checkCode(code); });
     return page;
   }
 
-  const linkRow = (link) => html`
-    <li><a class="row" href="#/coach/chat/${link.id}">
-      <span class="thumb">${icon('user')}</span>
-      <span class="row-main"><span class="row-title">${link.name}</span><span class="row-sub">Ouvrir la discussion</span></span>
-      ${link.unread ? html`<span class="count" aria-label="${plural(link.unread, 'message')} à lire">${link.unread}</span>` : ''}
-      ${icon('arrowRight')}
-    </a></li>`;
+  const lastText = (link) => {
+    if (link.unread) return `${plural(link.unread, 'message')} à lire`;
+    if (!link.last_at) return 'Aucun message';
+    return `Dernier message ${UI.relativeDay(UI.iso(new Date(link.last_at * 1000))).toLowerCase()} à ${time(link.last_at)}`;
+  };
 
   const codeForm = () => html`
-    <form class="stack" data-submit="coach:check-code">
+    <form class="code-form" data-submit="coach:check-code">
       <label class="field">Code envoyé par ton coach
         <input type="text" name="code" required maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-FGHJK">
       </label>
-      <button type="submit" class="btn btn-block">Voir qui m'invite</button>
+      <button type="submit" class="btn">Voir qui m'invite</button>
     </form>`;
 
-  function draw({ status, coach, athletes, invites, goals }) {
+  // Compte relié à personne : les deux entrées, puis ce que la discussion apporte
+  const doors = () => html`
+    <div class="doors">
+      <section class="door">
+        <h2>J'ai un coach</h2>
+        <p>Tape son code. Tu verras qui t'invite avant d'accepter.</p>
+        ${codeForm()}
+      </section>
+      <section class="hero">
+        <h2>Je suis coach</h2>
+        <p>Crée un code et envoie-le à ton athlète. Il marche une fois, pendant 7 jours.</p>
+        <button type="button" class="btn btn-primary" data-act="coach:invite">Inviter un athlète</button>
+      </section>
+    </div>`;
+
+  const example = () => html`
+    <section class="panel example">
+      <div class="panel-head"><h2>Ce que vous partagez</h2><span class="badge">Exemple</span></div>
+      <ol class="messages">
+        <li class="message">
+          <div class="bubble">${title('dumbbell', 'Push A')}
+            <ul class="bubble-rows">
+              <li><span>Développé couché</span><span>4 × 8 à 80 kg</span></li>
+              <li><span>Développé incliné haltères</span><span>3 × 10 à 28 kg</span></li>
+              <li><span>Extension triceps poulie</span><span>3 × 12</span></li>
+            </ul></div>
+          <p class="message-meta">Le coach envoie une séance</p>
+        </li>
+        <li class="message">
+          <div class="bubble">${title('bowlFood', 'Objectifs du jour')}
+            <ul class="bubble-rows">
+              <li><span>Jour d'entraînement</span><span>${goal({ calories: 2900, proteins: 160, carbs: 385, fats: 80 })}</span></li>
+              <li><span>Jour de repos</span><span>${goal({ calories: 2500, proteins: 160, carbs: 285, fats: 80 })}</span></li>
+            </ul></div>
+          <p class="message-meta">Il fixe les calories et les macros</p>
+        </li>
+        <li class="message is-mine">
+          <div class="bubble">${title('dumbbell', 'Push A, terminée')}
+            <ul class="bubble-rows"><li><span>Développé couché</span><span>8, 8, 8, 7 reps à 80 kg</span></li></ul>
+            <p class="bubble-text">Dernière série très dure !</p></div>
+          <p class="message-meta">L'athlète choisit ce qu'il montre</p>
+        </li>
+      </ol>
+    </section>`;
+
+  const steps = () => html`
+    <section class="panel">
+      <div class="panel-head"><h2>Comment se relier</h2></div>
+      <ol class="steps">
+        <li><b>Le coach crée un code</b><span>et l'envoie par message.</span></li>
+        <li><b>L'athlète tape ce code</b><span>ou ouvre le lien, puis accepte.</span></li>
+        <li><b>La discussion s'ouvre</b><span>avec les séances, les objectifs et les repas.</span></li>
+      </ol>
+    </section>`;
+
+  const privacy = (status, coach) => html`
+    <section class="panel privacy">
+      <div class="panel-head"><h2>${icon('lock')} Discussion privée</h2></div>
+      <p class="muted">Vos messages et vos photos sont chiffrés. Agoge ne peut pas les lire, mais voit qui parle à qui, et quand.</p>
+      <button type="button" class="link" data-act="chat:limits">En savoir plus</button>
+      ${status.state === 'ready' || coach ? html`<div class="account-actions">
+        ${status.state === 'ready' ? html`<button type="button" class="btn" data-act="keys:new-code">Nouveau code de secours</button>` : ''}
+        ${coach ? html`<button type="button" class="btn btn-danger" data-act="coach:cut" data-id="${coach.id}" data-name="${coach.name}">Couper le lien avec ${coach.name}</button>` : ''}
+      </div>` : ''}
+    </section>`;
+
+  const invitesPanel = (invites) => (invites.length ? html`
+    <section class="panel">
+      <div class="panel-head"><h2>Codes en attente</h2></div>
+      <ul class="plain-rows">
+        ${invites.map((i) => html`<li><span>Pas encore accepté</span>
+          <span class="muted">jusqu'au ${new Date(i.expires_at * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
+          <button type="button" class="icon-btn" data-act="coach:drop-invite" data-id="${i.id}" aria-label="Annuler ce code">${icon('close')}</button></li>`)}
+      </ul>
+    </section>` : '');
+
+  const coachHero = (coach) => html`
+    <section class="hero">
+      <p>Ton coach</p>
+      <h2>${coach.name}</h2>
+      <p class="hero-meta">${lastText(coach)}</p>
+      <a class="btn btn-primary" href="#/coach/chat/${coach.id}">${icon('chat')} Ouvrir la discussion</a>
+    </section>`;
+
+  // Ce que l'athlète a ajouté depuis la discussion : ses séances et ses objectifs, avec l'avancée du jour
+  const coachSessions = (sessions) => html`
+    <section class="panel">
+      <div class="panel-head"><h2>Séances du coach</h2></div>
+      ${sessions.length ? html`<ul class="rows">${sessions.map((s) => html`
+        <li><a class="row" href="#/seances/${s.id}">
+          <span class="thumb">${icon('dumbbell')}</span>
+          <span class="row-main"><span class="row-title">${s.name}</span><span class="row-sub">${s.done_exercises ? `En cours, ${s.done_exercises} sur ${s.nb_exercises}` : `${plural(s.nb_exercises, 'exercice')}, ${plural(s.nb_sets, 'série')}`}</span></span>
+          ${icon('arrowRight')}</a></li>`)}</ul>`
+        : html`<p class="muted">Quand ton coach t'envoie une séance, touche « Ajouter » dans la discussion. Tu la retrouveras ici et dans Séances.</p>`}
+    </section>`;
+
+  const coachGoals = (goals, totals) => html`
+    <section class="panel">
+      <div class="panel-head"><h2>Objectifs du coach</h2>${goals ? html`<a class="link" href="#/alimentation">Journal</a>` : ''}</div>
+      ${goals ? html`${UI.daySummary(totals, goals)}
+        <button type="button" class="link" data-act="coach:own-goals">Revenir à mes objectifs</button>`
+        : html`<p class="muted">Ajoute les objectifs que ton coach t'envoie pour suivre ta journée ici. Les tiens restent gardés.</p>`}
+    </section>`;
+
+  const QUICK = [['workout', 'dumbbell', 'Séance'], ['diet', 'sliders', 'Objectifs'], ['meal', 'bowlFood', 'Repas']];
+  const athleteCard = (link) => html`
+    <li class="program athlete">
+      <a href="#/coach/chat/${link.id}">
+        <span class="initial" aria-hidden="true">${[...link.name.trim()][0]}</span>
+        <span class="row-main"><h3>${link.name}</h3><span class="${link.unread ? 'accent' : 'muted'}">${lastText(link)}</span></span>
+        ${icon('arrowRight')}
+      </a>
+      <div>
+        <p class="hint" id="quick-${link.id}">Envoyer</p>
+        <div class="quick" role="group" aria-labelledby="quick-${link.id}">
+          ${QUICK.map(([what, name, label]) => html`<button type="button" data-act="coach:quick" data-id="${link.id}" data-what="${what}">${icon(name)} ${label}</button>`)}
+        </div>
+      </div>
+    </li>`;
+
+  // Le bandeau est à son propre coach, s'il en a un ; sinon à ses athlètes
+  function athletesSection(athletes, coach) {
+    const waiting = athletes.reduce((total, link) => total + link.unread, 0);
     return html`
-      <header class="page-head">
-        <h1>Coaching</h1>
-      </header>
+      ${coach ? '' : html`
+        <section class="hero">
+          <p>Tu entraînes</p>
+          <h2>${plural(athletes.length, 'athlète')}</h2>
+          <p class="hero-meta">${waiting ? `${plural(waiting, 'message')} à lire` : 'Tous les messages sont lus'}</p>
+          <button type="button" class="btn btn-primary" data-act="coach:invite">${icon('plus')} Inviter un athlète</button>
+        </section>`}
+      <h2 class="section-title">Mes athlètes</h2>
+      <ul class="programs athletes">
+        ${athletes.map(athleteCard)}
+        ${coach ? html`<li><button type="button" class="program-add" data-act="coach:invite">${icon('plus')} Inviter un athlète</button></li>` : ''}
+      </ul>`;
+  }
+
+  function draw({ status, coach, athletes, invites, goals, sessions, totals }) {
+    const linked = coach || athletes.length;
+    return html`
+      <header class="page-head"><h1>Coaching</h1></header>
       ${status.state === 'stale' || status.state === 'locked' ? html`<div class="recovery">${recoveryPanel(status.state)}</div>` : ''}
       ${status.refresh ? html`
         <section class="panel recovery">
           <p>Ton mot de passe a changé. Tape-le une fois pour que tes messages s'ouvrent aussi sur un nouvel appareil.</p>
           ${unlockForm('Enregistrer')}
         </section>` : ''}
-      <div class="columns columns-even">
-        <section class="panel">
-          <div class="panel-head"><h2>Mon coach</h2></div>
-          ${coach ? html`
-            <ul class="rows">${linkRow(coach)}</ul>
-            ${goals ? html`<p class="note">${icon('bowlFood')} <span>Tu suis ses objectifs : ${goal(goals)}
-              <button type="button" class="link" data-act="coach:own-goals">Revenir aux miens</button></span></p>` : ''}
-            <div class="account-actions"><button type="button" class="btn btn-danger" data-act="coach:cut" data-id="${coach.id}" data-name="${coach.name}">Couper le lien</button></div>`
-          : html`
-            <p class="muted">Ton coach t'envoie des séances, des objectifs et des repas. Tu choisis ce que tu lui montres : il ne voit rien d'autre.</p>
-            ${codeForm()}`}
-        </section>
-        <section class="panel">
-          <div class="panel-head"><h2>${athletes.length || invites.length ? 'Mes athlètes' : 'Devenir coach'}</h2>
-            ${athletes.length ? html`<button type="button" class="btn btn-small" data-act="coach:invite">${icon('plus')} Inviter</button>` : ''}</div>
-          ${athletes.length ? html`<ul class="rows">${athletes.map(linkRow)}</ul>` : html`
-            <p class="muted">Tu entraînes quelqu'un ? Crée un code et envoie-le-lui. Vous serez reliés quand cette personne l'aura accepté.</p>
-            <button type="button" class="btn btn-primary btn-block" data-act="coach:invite">Inviter un athlète</button>`}
-          ${invites.length ? html`
-            <ul class="plain-rows">
-              ${invites.map((i) => html`<li><span>Code en attente</span>
-                <span class="muted">jusqu'au ${new Date(i.expires_at * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
-                <button type="button" class="icon-btn" data-act="coach:drop-invite" data-id="${i.id}" aria-label="Annuler ce code">${icon('close')}</button></li>`)}
-            </ul>` : ''}
-        </section>
-      </div>
-      <section class="panel privacy">
-        <div class="panel-head"><h2>Confidentialité</h2></div>
-        ${limitsHtml()}
-        ${status.state === 'ready' ? html`<div class="account-actions"><button type="button" class="btn" data-act="keys:new-code">${icon('lock')} Nouveau code de secours</button></div>` : ''}
-      </section>`;
+      ${linked ? '' : html`
+        ${doors()}
+        <div class="columns">
+          <div class="col-main">${example()}</div>
+          <div class="col-side">${invitesPanel(invites)}${steps()}${privacy(status)}</div>
+        </div>`}
+      ${coach ? html`
+        ${coachHero(coach)}
+        <div class="columns">
+          <div class="col-main">${coachSessions(sessions)}</div>
+          <div class="col-side">${coachGoals(goals, totals)}</div>
+        </div>` : ''}
+      ${athletes.length ? athletesSection(athletes, coach) : ''}
+      ${linked ? html`
+        <div class="columns coach-last ${coach && athletes.length && !invites.length ? 'is-single' : 'columns-even'}">
+          <div>
+            ${invitesPanel(invites)}
+            ${coach ? '' : html`<section class="panel"><div class="panel-head"><h2>J'ai un coach</h2></div>${codeForm()}</section>`}
+            ${athletes.length ? '' : html`<section class="panel"><div class="panel-head"><h2>Je suis coach</h2></div>
+              <p class="muted">Tu entraînes aussi quelqu'un ? Envoie-lui un code pour vous relier.</p>
+              <button type="button" class="btn btn-block" data-act="coach:invite">Inviter un athlète</button></section>`}
+          </div>
+          ${privacy(status, coach)}
+        </div>` : ''}`;
   }
 
   const limitsHtml = () => html`
@@ -568,6 +700,16 @@ const CoachPage = (() => {
     }, null, 'Séance envoyée')
   });
 
+  async function chooseWorkout() {
+    const programs = (await API.sessions.list()).filter((s) => Number(s.is_template) && !s.coach_link_id);
+    if (!programs.length) return composeWorkout(null);
+    return UI.modal('Quelle séance ?', html`
+      <button type="button" class="btn btn-primary btn-block" data-act="chat:new-workout">${icon('plus')} Nouvelle séance</button>
+      <h3>Partir d'un de mes programmes</h3>
+      <ul class="rows">${programs.map((p) => html`<li><button type="button" class="row" data-act="chat:from-program" data-id="${p.id}">
+        <span class="row-main"><span class="row-title">${p.name}</span><span class="row-sub">${plural(p.nb_exercises, 'exercice')}</span></span>${icon('arrowRight')}</button></li>`)}</ul>`);
+  }
+
   function composeDiet() {
     const last = sorted().filter((m) => m.mine && m.content.kind === 'diet').map((m) => m.content).pop() || {};
     const fields = (prefix, values) => html`
@@ -631,6 +773,8 @@ const CoachPage = (() => {
       }
     });
   }
+
+  const COMPOSE = { workout: chooseWorkout, diet: composeDiet, meal: composeMeal };
 
   // ---------- CE QUE L'ATHLÈTE AJOUTE ----------
   const contentOf = (id) => chat.messages.get(Number(id)).content;
@@ -767,7 +911,20 @@ const CoachPage = (() => {
       activate(() => App.refresh(), true);
     },
 
-    'chat:mount': () => { drawMessages(true); markRead(); startPolling(); setupComposer(); },
+    'coach:quick': ({ id, what }) => {
+      afterOpen = COMPOSE[what];
+      App.navigate(`coach/chat/${id}`);
+    },
+
+    'chat:mount': () => {
+      drawMessages(true);
+      markRead();
+      startPolling();
+      setupComposer();
+      const next = afterOpen;
+      afterOpen = null;
+      if (next && !chat.unknownKeys.length) next();
+    },
     'chat:limits': () => UI.modal('Confidentialité', limitsHtml()),
     'chat:security': async () => UI.modal('Sécurité', html`${await securityHtml()}
       <div class="account-actions"><button type="button" class="btn btn-danger" data-act="coach:cut" data-id="${chat.id}" data-name="${chat.peer.name}">Couper le lien</button></div>`),
@@ -807,15 +964,7 @@ const CoachPage = (() => {
     },
     'chat:menu': () => openMenu(),
 
-    'chat:workout': async () => {
-      const programs = (await API.sessions.list()).filter((s) => Number(s.is_template) && !s.coach_link_id);
-      if (!programs.length) return composeWorkout(null);
-      return UI.modal('Quelle séance ?', html`
-        <button type="button" class="btn btn-primary btn-block" data-act="chat:new-workout">${icon('plus')} Nouvelle séance</button>
-        <h3>Partir d'un de mes programmes</h3>
-        <ul class="rows">${programs.map((p) => html`<li><button type="button" class="row" data-act="chat:from-program" data-id="${p.id}">
-          <span class="row-main"><span class="row-title">${p.name}</span><span class="row-sub">${plural(p.nb_exercises, 'exercice')}</span></span>${icon('arrowRight')}</button></li>`)}</ul>`);
-    },
+    'chat:workout': () => chooseWorkout(),
     'chat:new-workout': () => composeWorkout(null),
     'chat:from-program': async ({ id }) => {
       const { name, exercises } = await API.sessions.get(id);

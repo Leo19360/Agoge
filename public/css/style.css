@@ -658,13 +658,46 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 @media (min-width: 900px) { .stats { margin-bottom: 18px; } .avatar { width: 112px; height: 112px; } }
 
 /* Coach */
+.doors { display: grid; gap: 14px; margin-bottom: 14px; }
+.doors .hero { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
+.doors .hero .btn { margin-top: auto; }
+.doors p { max-width: 34ch; margin-bottom: 20px; }
+.door { display: flex; flex-direction: column; padding: 24px 22px 22px; background: var(--surface); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 30px), calc(100% - 30px) 100%, 0 100%); }
+.door h2 { margin: 4px 0 6px; font-family: var(--display-title); font-size: clamp(36px, 8vw, 58px); letter-spacing: 0; }
+.door p { color: var(--dim); font-weight: 500; }
+.door .code-form { margin-top: auto; }
+.code-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.code-form .field { flex: 1 1 190px; }
+.code-form input { height: 52px; font-family: var(--display); font-size: 21px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.code-form .btn { flex: 1 0 auto; min-height: 52px; }
+.example .messages { margin-top: 4px; gap: 16px; }
+.example .bubble { background: var(--raised); }
+.steps { display: grid; gap: 16px; counter-reset: step; }
+.steps li { position: relative; display: grid; padding-left: 46px; counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: -1px; font-family: var(--display); font-size: 44px; font-weight: 700; line-height: 1; color: var(--accent); }
+.steps span { color: var(--dim); }
+.privacy h2 { display: flex; align-items: center; gap: 9px; }
+.privacy h2 .agoge-icon { font-size: 17px; color: var(--accent); }
+.privacy .account-actions { margin-top: 10px; }
+.section-title { margin: 26px 0 12px; }
+.columns + .coach-last { margin-top: 14px; }
+.coach-last.is-single > div { display: none; }
+.athletes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
+.athlete > a { display: flex; align-items: center; gap: 14px; }
+.athlete > a > .agoge-icon { color: var(--dim); }
+.athlete h3 { font-size: 26px; text-transform: uppercase; overflow-wrap: anywhere; }
+.initial { display: grid; place-items: center; flex: none; width: 58px; height: 58px; background: var(--brand); color: var(--on-brand); font-family: var(--display); font-size: 34px; font-weight: 700; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.quick button { display: grid; justify-items: center; gap: 6px; padding: 12px 4px 10px; background: var(--raised); border-radius: var(--radius); font-size: 15px; font-weight: 600; }
+.quick .agoge-icon { font-size: 19px; color: var(--accent); }
+.program-add { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; min-height: 76px; border: 1px solid var(--line); border-radius: var(--radius); font-weight: 600; }
+.program-add .agoge-icon { color: var(--accent); }
 .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; background: var(--brand); color: var(--on-brand); border-radius: 11px; font-size: 13px; font-weight: 700; line-height: 1; }
 .nav .count { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 4px; font-size: 11.5px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .recovery { margin-bottom: 14px; }
 .recovery p + .stack, .recovery .stack + details, .panel > .muted + .stack { margin-top: 14px; }
 .recovery details .stack, .recovery details .btn { margin-top: 10px; }
-.privacy { margin-top: 14px; }
 .limits { display: grid; gap: 8px; color: var(--dim); font-size: 15px; }
 .limits li { padding-left: 14px; border-left: 3px solid var(--line); }
 .code { padding: 14px; background: var(--raised); font-family: var(--display); font-size: 30px; font-weight: 700; letter-spacing: .08em; text-align: center; user-select: all; }
@@ -708,7 +741,10 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .photos li > button { width: 100%; text-align: left; }
 @media (min-width: 900px) {
   .recovery { margin-bottom: 18px; }
-  .privacy { margin-top: 18px; }
+  .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px; }
+  .door { padding: 34px 36px; }
+  .columns + .coach-last { margin-top: 18px; }
+  .coach-last.is-single { grid-template-columns: 1fr; }
   .nav .count { position: static; margin-left: auto; min-width: 22px; height: 22px; font-size: 13px; }
   .chat-dock { bottom: 0; margin: 0 -40px -60px; }
   .chat-warning .note { margin: 14px 40px 0; }
