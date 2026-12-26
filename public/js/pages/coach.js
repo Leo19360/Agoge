@@ -563,7 +563,7 @@ const CoachPage = (() => {
   const newRef = () => crypto.randomUUID();
 
   const composeWorkout = (previous) => SessionsPage.compose({
-    title: previous ? 'Modifier la séance' : 'Séance pour ton athlète', action: 'Envoyer', program: previous,
+    title: previous && previous.ref ? 'Modifier la séance' : 'Séance pour ton athlète', action: 'Envoyer', program: previous,
     onSave: (program) => sendHere({
       kind: 'workout', ref: previous && previous.ref ? previous.ref : newRef(), version: previous && previous.ref ? previous.version + 1 : 1,
       name: program.name.trim(), exercises: program.exercises

@@ -201,11 +201,12 @@ h3 { font-size: 19px; letter-spacing: .02em; }
   .brand .mark { width: 42px; height: 42px; }
   .nav {
     position: sticky;
-    inset: auto;
+    inset: 0 auto auto;
     grid-column: 1;
     grid-template-columns: 1fr;
     align-content: start;
-    height: 100%;
+    align-self: start;
+    height: min(100%, 100dvh); /* le menu reste visible en bas d'une longue page */
     padding: 0;
     border-top: 0;
     border-right: 1px solid var(--line);
