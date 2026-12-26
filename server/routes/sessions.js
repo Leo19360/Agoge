@@ -126,6 +126,8 @@ router.put('/:id(\\d+)', validators.sessionUpdate, async (req, res) => {
     if (!sessionId) return res.status(400).json({ error: 'Identifiant invalide' });
     const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, req.userId);
     if (!session) return res.status(404).json({ error: 'Séance introuvable' });
+    // L'athlète note ses charges et ses répétitions, mais seul le coach change les exercices
+    if (session.coach_link_id) return res.status(403).json({ error: 'Cette séance vient de ton coach : demande-lui de la modifier' });
     const { name, notes, exercises } = req.body;
     const safeName = name === undefined ? session.name : db.sanitizeText(name, { maxLength: 255 });
     const safeNotes = notes === undefined ? session.notes : db.sanitizeText(notes, { maxLength: 2000 });
@@ -239,8 +241,9 @@ router.post('/:id(\\d+)/complete', validators.idParam('id'), async (req, res) =>
 
     const date = db.normalizeDate(req.body.date) || new Date().toISOString().slice(0, 10);
     const info = await db.run(
-      'INSERT INTO sessions (user_id, name, date, notes, is_template) VALUES (?,?,?,?,0)',
-      req.userId, db.sanitizeText(session.name, { maxLength: 255 }) || 'Séance', date, db.sanitizeText(session.notes, { maxLength: 2000 }) || ''
+      'INSERT INTO sessions (user_id, name, date, notes, is_template, coach_link_id, coach_ref) VALUES (?,?,?,?,0,?,?)',
+      req.userId, db.sanitizeText(session.name, { maxLength: 255 }) || 'Séance', date, db.sanitizeText(session.notes, { maxLength: 2000 }) || '',
+      session.coach_link_id, session.coach_ref
     );
     const newId = info.lastInsertRowid;
 
@@ -389,8 +392,9 @@ router.post('/:id(\\d+)/finish', async (req, res) => {
 
     // Copie datée dans l'historique avec les statistiques
     const info = await db.run(
-      'INSERT INTO sessions (user_id, name, date, notes, is_template, duration_min, volume, total_sets, total_reps) VALUES (?,?,?,?,0,?,?,?,?)',
-      req.userId, session.name, new Date().toISOString().slice(0, 10), session.notes || '', durationMin, volume, totalSets, totalReps
+      'INSERT INTO sessions (user_id, name, date, notes, is_template, duration_min, volume, total_sets, total_reps, coach_link_id, coach_ref) VALUES (?,?,?,?,0,?,?,?,?,?,?)',
+      req.userId, session.name, new Date().toISOString().slice(0, 10), session.notes || '', durationMin, volume, totalSets, totalReps,
+      session.coach_link_id, session.coach_ref
     );
     const newId = info.lastInsertRowid;
     for (const ex of session.exercises) {
@@ -450,4 +454,6 @@ router.delete('/:id(\\d+)', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.insertExercises = insertExercises;
+module.exports.getSessionFull = getSessionFull;
 

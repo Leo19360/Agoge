@@ -80,6 +80,7 @@
       <form id="forgot-form" class="stack" hidden>
         <h2>Mot de passe oublié</h2>
         <p class="muted">Entre l'adresse de ton compte. Tu recevras un lien pour choisir un nouveau mot de passe.</p>
+        <p class="hint">Si tu utilises le chat coach, garde ton code de secours : il peut être nécessaire pour relire tes anciens messages.</p>
         <label class="field">Email
           <input type="email" name="email" required autocomplete="email">
         </label>
@@ -91,6 +92,7 @@
 
       <form id="reset-form" class="stack" hidden>
         <h2>Nouveau mot de passe</h2>
+        <p class="hint">Si tu utilises le chat coach, garde ton code de secours : il peut être nécessaire pour relire tes anciens messages.</p>
         <label class="field">Nouveau mot de passe
           <input type="password" name="password" required minlength="10" autocomplete="new-password">
           <span class="hint">10 caractères minimum, avec une lettre et un chiffre</span>
@@ -115,6 +117,7 @@
       <a href="#/seances"><span data-icon="dumbbell"></span>Séances</a>
       <a href="#/alimentation"><span data-icon="bowlFood"></span>Repas</a>
       <a href="#/physique"><span data-icon="chart"></span>Physique</a>
+      <a href="#/coach"><span data-icon="chat"></span>Coaching<span id="chat-badge" class="count" hidden></span></a>
       <a href="#/profil"><span data-icon="user"></span>Profil</a>
     </nav>
     <main id="view" tabindex="-1"></main>
@@ -128,6 +131,8 @@
   <script src="/js/db.js" defer></script>
   <script src="/js/api.js" defer></script>
   <script src="/js/charts.js" defer></script>
+  <script src="/js/chatCrypto.js" defer></script>
+  <script src="/js/components/chatKeys.js" defer></script>
   <script src="/js/components/calorieCalculator.js" defer></script>
   <script src="/js/components/foodPicker.js" defer></script>
   <script src="/js/components/programParser.js" defer></script>
@@ -137,6 +142,7 @@
   <script src="/js/pages/nutrition.js" defer></script>
   <script src="/js/pages/body.js" defer></script>
   <script src="/js/pages/profile.js" defer></script>
+  <script src="/js/pages/coach.js" defer></script>
   <script src="/js/app.js" defer></script>
 </body>
 </html>

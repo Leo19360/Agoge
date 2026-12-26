@@ -15,6 +15,7 @@ const nutritionRoutes = require('./routes/nutrition');
 const mealRoutes = require('./routes/meals');
 const bodyRoutes = require('./routes/body');
 const reminderRoutes = require('./routes/reminders');
+const coachRoutes = require('./routes/coach');
 const exportRoutes = require('./routes/export');
 
 const app = express();
@@ -93,6 +94,7 @@ app.use('/api/nutrition', nutritionRoutes);
 app.use('/api/meals', mealRoutes);
 app.use('/api/body', bodyRoutes);
 app.use('/api/reminders', reminderRoutes);
+app.use('/api/coach', coachRoutes);
 app.use('/api/export', exportRoutes);
 
 // 404 pour l'API

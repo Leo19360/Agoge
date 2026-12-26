@@ -13,11 +13,14 @@ const SessionsPage = (() => {
   let progress = [];    // progression par exercice, depuis les séances terminées
   let library = null;   // exercices proposés à la création
   let editingId = null; // programme en cours de modification
+  let onSave = null;    // enregistre le programme du formulaire
   let notes = '';       // texte à importer, gardé si la fenêtre est fermée par erreur
   let imported = [];    // programmes lus dans ce texte, pas encore créés
 
   const percent = (done, total) => (total ? Math.round((done / total) * 100) : 0);
   const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+  const coachBadge = (s) => (s.coach_link_id ? html`<span class="badge">Coach</span>` : '');
 
   // ---------- LISTE ----------
   function drawList(all) {
@@ -38,13 +41,13 @@ const SessionsPage = (() => {
             <li class="program">
               <a href="#/seances/${p.id}">
                 <h2>${p.name}</h2>
-                <p>${p.nb_exercises} exercices, ${p.nb_sets} séries</p>
+                <p>${p.nb_exercises} exercices, ${p.nb_sets} séries ${coachBadge(p)}</p>
                 ${p.done_exercises ? html`<div class="bar"><i style="width:${percent(p.done_exercises, p.nb_exercises)}%"></i></div>
                   <p class="accent">En cours, ${p.done_exercises} sur ${p.nb_exercises}</p>` : ''}
               </a>
               <div class="program-actions">
                 <a class="btn ${p.done_exercises ? 'btn-primary' : ''}" href="#/seances/${p.id}">${icon('play')} ${p.done_exercises ? 'Reprendre' : 'Démarrer'}</a>
-                <button type="button" class="icon-btn" data-act="program:edit" data-id="${p.id}" aria-label="Modifier ${p.name}">${icon('edit')}</button>
+                ${p.coach_link_id ? '' : html`<button type="button" class="icon-btn" data-act="program:edit" data-id="${p.id}" aria-label="Modifier ${p.name}">${icon('edit')}</button>`}
                 <button type="button" class="icon-btn" data-act="session:remove" data-id="${p.id}" aria-label="Supprimer ${p.name}">${icon('trash')}</button>
               </div>
             </li>`)}
@@ -264,9 +267,11 @@ const SessionsPage = (() => {
           ? html`<button type="button" class="icon-btn" data-act="session:remove" data-id="${s.id}" aria-label="Supprimer cette séance">${icon('trash')}</button>`
           : html`
             <button type="button" class="icon-btn" data-act="program:reset" aria-label="Remettre à zéro">${icon('arrowsRotate')}</button>
-            <button type="button" class="icon-btn" data-act="program:edit" data-id="${s.id}" aria-label="Modifier le programme">${icon('edit')}</button>`}
+            ${s.coach_link_id ? '' : html`<button type="button" class="icon-btn" data-act="program:edit" data-id="${s.id}" aria-label="Modifier le programme">${icon('edit')}</button>`}`}
         ${readOnly ? '' : html`<div class="bar"><i style="width:${percent(done, total)}%"></i></div>`}
       </header>
+      ${s.coach_link_id && !readOnly ? html`<p class="volume">${coachBadge(s)} Tu notes tes charges et tes répétitions. Pour changer un exercice, écris à ton coach.</p>` : ''}
+      ${s.coach_link_id && readOnly ? html`<button type="button" class="btn btn-primary btn-block btn-finish btn-result" data-act="coach:send-result" data-id="${s.id}">${icon('send')} Envoyer le résultat à mon coach</button>` : ''}
       ${readOnly && volume > 0 ? html`<p class="volume">Volume soulevé : <b>${num(volume)} kg</b></p>` : ''}
       <div class="workout">
         ${byMuscle(s.exercises).map(([muscle, exercises]) => html`
@@ -394,12 +399,31 @@ const SessionsPage = (() => {
     ]);
     library = exercises;
     editingId = id ? Number(id) : null;
-    UI.modal(program ? 'Modifier le programme' : 'Nouveau programme', html`
+    programForm({
+      title: program ? 'Modifier le programme' : 'Nouveau programme', action: program ? 'Enregistrer' : 'Créer le programme', program,
+      save: async (payload) => {
+        const result = editingId ? await API.sessions.update(editingId, payload) : await API.sessions.create(payload);
+        UI.closeAllModals();
+        toast(editingId ? 'Programme enregistré' : 'Programme créé');
+        return editingId ? App.refresh() : App.navigate(`seances/${result.id}`);
+      }
+    });
+  }
+
+  // Le même formulaire pour la séance qu'un coach envoie
+  async function compose({ title, action, program, onSave: save }) {
+    library = library || await API.sessions.library().catch(() => []);
+    programForm({ title, action, program, save });
+  }
+
+  function programForm({ title, action, program, save }) {
+    onSave = save;
+    UI.modal(title, html`
       <form class="stack" data-submit="program:save">
         <label class="field">Nom du programme<input type="text" name="name" required maxlength="255" placeholder="Pecs et épaules" value="${program && program.name}"></label>
         <div class="builders">${(program && program.exercises.length ? program.exercises : [{}]).map(exerciseForm)}</div>
         <button type="button" class="btn btn-block" data-act="builder:add">${icon('plus')} Ajouter un exercice</button>
-        <button type="submit" class="btn btn-primary btn-block">${program ? 'Enregistrer' : 'Créer le programme'}</button>
+        <button type="submit" class="btn btn-primary btn-block">${action}</button>
         <datalist id="exercise-library">${library.map((ex) => html`<option value="${ex.name}">${ex.muscle_group}</option>`)}</datalist>
       </form>`, { wide: true });
   }
@@ -528,11 +552,7 @@ Presse : 3 séries de 12`;
     'program:save': async (data, form) => {
       const exercises = readExercises(form);
       if (!exercises.length) return toast('Ajoute au moins un exercice avec une série', 'error');
-      const payload = { name: data.name, exercises };
-      const result = editingId ? await API.sessions.update(editingId, payload) : await API.sessions.create(payload);
-      UI.closeAllModals();
-      toast(editingId ? 'Programme enregistré' : 'Programme créé');
-      return editingId ? App.refresh() : App.navigate(`seances/${result.id}`);
+      return onSave({ name: data.name, exercises });
     },
     'program:reset': async () => {
       if (!(await UI.confirm('Remettre à zéro ?', 'Les séries et exercices cochés de la séance en cours seront effacés.', 'Remettre à zéro'))) return;
@@ -641,7 +661,7 @@ Presse : 3 séries de 12`;
   // Le compte suivant sur cet appareil ne doit rien retrouver du précédent
   window.addEventListener('agoge:logout', () => { notes = ''; imported = []; library = null; session = null; progress = []; });
 
-  return { render, open, renderProgress, stopRest };
+  return { render, open, renderProgress, stopRest, compose, describeSets };
 })();
 
 window.SessionsPage = SessionsPage;

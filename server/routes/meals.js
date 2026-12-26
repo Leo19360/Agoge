@@ -3,6 +3,7 @@ const { body, param, validationResult } = require('express-validator');
 const db = require('../db');
 const { authMiddleware } = require('./auth');
 const validators = require('../validators');
+const { httpsImage } = require('../foodSearch');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -51,6 +52,38 @@ router.post('/', handle([
   const { lastInsertRowid: id } = await db.run('INSERT INTO meals (user_id, name) VALUES (?, ?)', req.userId, db.sanitizeText(name));
   await db.run(`INSERT INTO meal_items (meal_id, ${COLUMNS}) SELECT ?, ${COLUMNS} FROM food_entries WHERE ${where} ORDER BY id LIMIT ${MAX_COPIED}`,
     id, req.userId, date, meal_type);
+  return res.status(201).json({ id });
+}));
+
+// Repas reçu dans la discussion avec le coach : gardé en favori, ou ajouté au journal si `date` est donnée
+const MACROS = ['calories', 'proteins', 'carbs', 'fats'];
+router.post('/import', handle([
+  body('name').isString().trim().notEmpty().isLength({ max: 255 }),
+  body('date').optional({ values: 'null' }).custom((value) => Boolean(db.normalizeDate(value))),
+  mealType,
+  body('items').isArray({ min: 1, max: 50 }),
+  body('items.*').isObject(),
+  body('items.*.food_name').isString().trim().notEmpty().isLength({ max: 255 }),
+  body('items.*.quantity').isFloat({ gt: 0, max: 10000 }).toFloat(),
+  body('items.*.unit').isIn(['g', 'ml']),
+  body('items.*.source').optional({ values: 'null' }).isIn(['generic', 'local', 'off', 'recipe', 'manual']),
+  body('items.*.source_ref').optional({ values: 'null' }).isString().isLength({ max: 255 }),
+  body('items.*.image_url').optional({ values: 'null' }).isString().isLength({ max: 500 }),
+  body(MACROS.map((key) => `items.*.${key}`)).isFloat({ min: 0, max: 100000 }).toFloat()
+], async (req, res) => {
+  const { name, date, meal_type = null, items } = req.body;
+  const rows = items.map((item) => [
+    db.sanitizeText(item.food_name), item.quantity, item.unit,
+    // Une recette du coach n'existe pas dans ce compte
+    item.source === 'recipe' ? 'manual' : item.source || 'manual', item.source === 'recipe' ? null : item.source_ref || null,
+    httpsImage(item.image_url) || null, ...MACROS.map((key) => item[key])
+  ]);
+  if (date) {
+    await db.run(`INSERT INTO food_entries (user_id, date, meal_type, ${COLUMNS}) VALUES ?`, rows.map((row) => [req.userId, date, meal_type, ...row]));
+    return res.status(201).json({ count: rows.length });
+  }
+  const { lastInsertRowid: id } = await db.run('INSERT INTO meals (user_id, name) VALUES (?, ?)', req.userId, db.sanitizeText(name));
+  await db.run(`INSERT INTO meal_items (meal_id, ${COLUMNS}) VALUES ?`, rows.map((row) => [id, ...row]));
   return res.status(201).json({ id });
 }));
 

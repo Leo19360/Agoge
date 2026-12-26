@@ -59,6 +59,18 @@ const NutritionPage = (() => {
         <button type="button" class="link" data-act="goals:calculate">Recalculer mes objectifs</button></span></p>`;
   }
 
+  // Objectifs du coach : d'où ils viennent, et le jour d'entraînement ou de repos qu'ils supposent
+  const DAY_SOURCES = { choice: 'ton choix', session: 'séance terminée ce jour-là', reminder: 'jours de tes rappels', default: 'par défaut' };
+  function coachGoalHtml(goal, day) {
+    if (!goal || goal.source !== 'coach') return '';
+    const chip = (type, label) => html`<button type="button" class="chip" data-act="coach:day" data-date="${day}" data-type="${type}" aria-pressed="${goal.day_type === type ? 'true' : 'false'}">${label}</button>`;
+    return html`
+      <div class="coach-day">
+        <p class="muted">Objectifs de ton coach, ${goal.coach_name}${goal.has_rest ? html`. Jour ${goal.day_type === 'rest' ? 'de repos' : "d'entraînement"} (${DAY_SOURCES[goal.day_source]})` : ''}</p>
+        ${goal.has_rest ? html`<div class="chips">${chip('training', 'Entraînement')}${chip('rest', 'Repos')}</div>` : ''}
+      </div>`;
+  }
+
   function draw({ entries, totals, goal, recipes, meals, stats, water, current_weight }) {
     const others = entries.filter((e) => !FoodPicker.MEALS.some(([id]) => id === e.meal_type));
     return html`
@@ -115,6 +127,7 @@ const NutritionPage = (() => {
               <button type="button" class="link" data-act="goals:edit">Objectifs</button>
             </div>
             ${UI.daySummary(totals, goal)}
+            ${coachGoalHtml(goal, date)}
             ${goal && goal.calories > 0 ? weightChangeHtml(goal, current_weight) : html`<button type="button" class="btn btn-primary btn-block" data-act="goals:calculate">Calculer mes objectifs</button>`}
           </section>
           ${water ? UI.waterPanel(water, date) : ''}
@@ -127,7 +140,7 @@ const NutritionPage = (() => {
               ${stats.averages.tracked_days
                 ? html`<div class="chart-box" data-mount="chart:calories"></div>`
                 : html`<p class="muted">Tes calories de la semaine s'affichent ici dès ton premier aliment.</p>`}
-              ${stats.averages.tracked_days && goal && goal.calories > 0 ? html`<p class="hint chart-legend"><i></i> Objectif : ${num(goal.calories)} kcal</p>` : ''}
+              ${stats.averages.tracked_days && goal && goal.calories > 0 ? html`<p class="hint chart-legend"><i></i> Objectif${goal.has_rest ? ' de chaque jour' : ` : ${num(goal.calories)} kcal`}</p>` : ''}
             </section>` : ''}
         </div>
       </div>`;
@@ -308,6 +321,14 @@ const NutritionPage = (() => {
 
   async function editGoals() {
     const goal = (state && state.goal) || {};
+    if (goal.source === 'coach') {
+      return UI.modal('Objectifs de ton coach', html`
+        <div class="stack">
+          <div class="nutrition-preview">${FoodPicker.previewHtml(goal)}</div>
+          <p class="muted">${goal.coach_name} fixe ces objectifs, tu choisis tes plats. Tes objectifs d'avant sont gardés et reviendront si tu arrêtes.</p>
+          <button type="button" class="btn btn-block" data-act="coach:own-goals">Revenir à mes objectifs</button>
+        </div>`);
+    }
     const field = (label, name, value) => html`
       <label class="field">${label}<input type="number" name="${name}" min="0" max="20000" step="any" inputmode="decimal" required value="${value > 0 ? Math.round(value) : ''}"></label>`;
     const dialog = UI.modal('Objectifs du jour', html`

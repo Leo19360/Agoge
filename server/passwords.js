@@ -19,9 +19,15 @@ const hash = (password) => bcrypt.hash(password, 10);
 // Comparée quand l'adresse n'a pas de compte ; aucun mot de passe ne lui correspond
 const decoyHash = hash(crypto.randomBytes(32).toString('hex'));
 
-// Change le mot de passe et déconnecte tous les appareils : les anciens jetons ne valent plus rien
-async function change(userId, password) {
+// Change le mot de passe et déconnecte tous les appareils : les anciens jetons ne valent plus rien.
+// chatKey : la clé de discussion, chiffrée de nouveau par le nouveau mot de passe. Sans elle, la copie
+// gardée ici ne s'ouvre plus qu'avec l'ancien : elle est marquée, et l'appareil proposera comment la retrouver.
+async function change(userId, password, chatKey = null) {
   await db.run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', await hash(password), userId);
+  const { changes } = chatKey
+    ? await db.run('UPDATE user_keys SET salt = ?, wrapped = ?, stale = 0 WHERE id = ? AND user_id = ? AND wrapped IS NOT NULL', chatKey.salt, chatKey.wrapped, chatKey.key_id, userId)
+    : { changes: 0 };
+  if (!changes) await db.run('UPDATE user_keys SET stale = 1 WHERE user_id = ?', userId);
   await db.run('DELETE FROM password_resets WHERE user_id = ?', userId);
   await db.run('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
 }

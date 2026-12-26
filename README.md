@@ -60,6 +60,20 @@ npm run restore -- backups/agoge-2026-12-22.sql.gz
 
 La première commande fait une copie tout de suite, jamais effacée automatiquement. La seconde remplace le contenu de la base ; arrête le site avant de la lancer. L'état d'avant est gardé dans un fichier `agoge-avant-restauration-…`. Les produits importés dans la table `aliments` ne font pas partie des copies.
 
+## Coach et athlète
+
+L'onglet « Coaching » relie deux comptes, et tout s'y passe : invitations, discussions, code de secours. Le coach crée un code et l'envoie lui-même ; l'athlète voit qui l'invite, puis accepte. Un compte peut avoir un coach et des athlètes à la fois. Le coach ne voit que ce que l'athlète lui envoie dans la discussion. Ses séances, objectifs et repas ne changent le compte de l'athlète que lorsque celui-ci touche « Ajouter ». Chacun peut couper le lien : la discussion est effacée, les séances ajoutées restent, et les objectifs d'avant reviennent.
+
+Les messages et les photos sont chiffrés dans l'appareil (`public/js/chatCrypto.js`). La clé privée n'arrive sur le serveur que chiffrée, par le mot de passe et par un code de secours. Après un mot de passe oublié, elle revient par un appareil qui l'a encore, par le code de secours ou par l'ancien mot de passe. Sans aucun des trois, les anciens messages sont perdus.
+
+Ce que ce chiffrement ne cache pas :
+
+- Le serveur sait qui parle à qui, quand, et la taille des messages.
+- Une séance, un objectif ou un repas ajouté au compte est enregistré en clair, comme le reste du site.
+- Le serveur fournit aussi le code de la page. Qui en prend le contrôle pourrait le modifier pour lire les messages suivants. Le numéro de sécurité, sous le cadenas de la discussion, permet de vérifier les clés, pas le code.
+
+Les notifications disent « Nouveau message », rien de plus. `CHAT_MAX_MB` limite la place prise par toutes les discussions.
+
 ## Importer ses séances
 
 Sur la page Séances, « Importer » lit un programme copié depuis des notes, un message ou un tableau, par exemple `Développé couché 4x10 80kg repos 2min`. Un aperçu montre ce qui a été compris et ce qui n'est pas repris, puis chaque jour devient un programme. La lecture se fait dans l'appareil (`public/js/components/programParser.js`) : le texte n'est envoyé nulle part, seuls les programmes créés le sont. Si une écriture est mal lue, ajoute-la à `tests/program-parser.test.js`.
@@ -82,7 +96,7 @@ Les totaux des recettes sont toujours calculés à partir de leurs ingrédients.
 
 ## Organisation
 
-- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base. `progression.js` calcule les records et la charge conseillée, `reminders.js` choisit les rappels à envoyer, `push.js` les envoie, `backup.js` sauvegarde la base, `limits.js` fixe les limites de fréquence.
+- `server/` : API Express. `foodSearch.js` cherche et normalise les aliments, `openFoodFacts.js` interroge Open Food Facts, `recipeEngine.js` calcule les recettes, `db.js` crée et met à jour la base. `progression.js` calcule les records et la charge conseillée, `reminders.js` choisit les rappels à envoyer, `push.js` les envoie, `backup.js` sauvegarde la base, `limits.js` fixe les limites de fréquence, `goals.js` choisit les objectifs du jour (les siens ou ceux du coach).
 - `public/` : l'interface, sans framework ni étape de compilation. `js/ui.js` regroupe les outils communs, `js/pages/` les pages, `css/style.css` les styles et les quatre thèmes.
 - `scripts/generate-icons.js` : régénère `public/js/icons.js` (`npm run icons`).
 - `scripts/copy-scanner.js` : recopie le lecteur de codes-barres dans `public/vendor/scanner` après une mise à jour (`npm run scanner`).
@@ -96,7 +110,7 @@ Dans l'interface, écris toujours le HTML avec `` UI.html`...` `` : les valeurs 
 npm test
 ```
 
-Les tests de l'API utilisent leur propre base, `agoge_test`, et un faux Open Food Facts. Ils sont ignorés si MySQL n'est pas démarré. GitHub lance tous les tests, avec MariaDB, sur chaque pull request (`.github/workflows/tests.yml`).
+Les tests de l'API et de l'espace coach utilisent leur propre base, `agoge_test`, chacun leur tour, et un faux Open Food Facts. Ils sont ignorés si MySQL n'est pas démarré. GitHub lance tous les tests, avec MariaDB, sur chaque pull request (`.github/workflows/tests.yml`).
 
 ## Sources et licences
 

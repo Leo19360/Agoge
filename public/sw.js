@@ -1,6 +1,6 @@
 /* AGOGE - Service worker : l'application s'ouvre même sans réseau.
    Les données de l'API ne passent pas ici, elles sont gérées par js/api.js. */
-const CACHE_NAME = 'agoge-v14';
+const CACHE_NAME = 'agoge-v18';
 const ASSETS = [
   '/',
   '/manifest.json',
@@ -25,6 +25,8 @@ const ASSETS = [
   '/js/db.js',
   '/js/api.js',
   '/js/charts.js',
+  '/js/chatCrypto.js',
+  '/js/components/chatKeys.js',
   '/js/components/calorieCalculator.js',
   '/js/components/foodPicker.js',
   '/js/components/programParser.js',
@@ -34,6 +36,7 @@ const ASSETS = [
   '/js/pages/nutrition.js',
   '/js/pages/body.js',
   '/js/pages/profile.js',
+  '/js/pages/coach.js',
   '/js/app.js'
 ];
 

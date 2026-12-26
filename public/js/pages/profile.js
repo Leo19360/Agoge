@@ -90,17 +90,7 @@ const ProfilePage = (() => {
   async function download(name, type) {
     const filename = `agoge-${name}-${UI.today()}.${type}`;
     const blob = await API.exportFile(name);
-    const file = new File([blob], filename, { type: blob.type });
-    // Agoge installé sur iPhone : seul le menu de partage permet d'enregistrer un fichier
-    if (navigator.standalone && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') throw e; });
-      return;
-    }
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(file);
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60 * 1000);
+    await UI.saveFile(new File([blob], filename, { type: blob.type }));
   }
 
   on({
@@ -152,13 +142,20 @@ const ProfilePage = (() => {
       </form>`),
     'profile:save-password': async ({ current_password, password, password_confirm }) => {
       if (password !== password_confirm) return toast('Les mots de passe ne correspondent pas', 'error');
-      await API.changePassword({ current_password, password });
+      // La clé de discussion suit le nouveau mot de passe : aucun message n'est perdu
+      const chat_key = await ChatKeys.forNewPassword(current_password, password);
+      await API.changePassword({ current_password, password, ...(chat_key ? { chat_key } : {}) });
       Reminders.sync().catch(() => {});
       UI.closeAllModals();
       return toast('Mot de passe changé');
     },
     'profile:logout': async () => {
-      if (!(await UI.confirm('Se déconnecter ?', 'Tes données restent enregistrées sur ton compte.', 'Se déconnecter', false))) return;
+      const message = await ChatKeys.isActive() ? html`Tes données restent enregistrées sur ton compte, mais la clé de tes messages avec ton coach ou tes athlètes sera effacée de cet appareil.
+        Ils reviendront en te reconnectant avec ton mot de passe. Si tu l'oublies, il te faudra ton code de secours.
+        <button type="button" class="link" data-answer="no" data-act="keys:new-code">Créer un nouveau code</button>`
+        : 'Tes données restent enregistrées sur ton compte.';
+      if (!(await UI.confirm('Se déconnecter ?', message, 'Se déconnecter', false))) return;
+      await ChatKeys.forget().catch(() => {});
       await Reminders.unsubscribe().catch(() => {});
       API.setToken(null);
       await IDB.clearCache().catch(() => {});
@@ -166,7 +163,7 @@ const ProfilePage = (() => {
     }
   });
 
-  return { render: () => UI.view('profil', () => API.profile(), draw) };
+  return { render: () => UI.view('profil', () => API.profile(UI.today()), draw) };
 })();
 
 window.ProfilePage = ProfilePage;

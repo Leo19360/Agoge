@@ -10,6 +10,7 @@ const photos = require('../photos');
 const validators = require('../validators');
 const passwords = require('../passwords');
 const mailer = require('../mailer');
+const goals = require('../goals');
 
 const router = express.Router();
 
@@ -147,8 +148,15 @@ async function authMiddleware(req, res, next) {
 router.get('/options', (req, res) => res.json({ password_reset: mailer.isConfigured() }));
 
 // Changer son mot de passe en étant connecté
-router.put('/password', authMiddleware, limits.auth, async (req, res) => {
-  const { current_password, password } = req.body;
+// chat_key, facultatif : la clé de discussion chiffrée par le nouveau mot de passe
+router.put('/password', authMiddleware, limits.auth, [
+  body('chat_key').optional({ values: 'null' }).isObject(),
+  body('chat_key.key_id').if(body('chat_key').isObject()).isInt({ min: 1 }).toInt(),
+  body('chat_key.salt').if(body('chat_key').isObject()).isString().isLength({ min: 24, max: 24 }).isBase64(),
+  body('chat_key.wrapped').if(body('chat_key').isObject()).isString().isLength({ min: 100, max: 600 }).isBase64()
+], async (req, res) => {
+  if (!validationResult(req).isEmpty()) return res.status(400).json({ error: 'Données invalides' });
+  const { current_password, password, chat_key } = req.body;
   try {
     const user = await db.get('SELECT * FROM users WHERE id = ?', req.userId);
     // 400 et non 401 : la session reste valable, seul le mot de passe tapé est faux
@@ -156,7 +164,7 @@ router.put('/password', authMiddleware, limits.auth, async (req, res) => {
       return res.status(400).json({ error: 'Mot de passe actuel incorrect' });
     }
     if (!passwords.isStrong(password)) return res.status(400).json({ error: passwords.POLICY_MESSAGE });
-    await passwords.change(user.id, password);
+    await passwords.change(user.id, password, chat_key);
     res.json({ token: signToken({ ...user, token_version: Number(user.token_version) + 1 }) });
   } catch (e) {
     console.error('❌ Erreur mot de passe:', e);
@@ -216,14 +224,13 @@ router.get('/profile', authMiddleware, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
     const imc = await computeImc(req.userId, user);
     const lastWeight = await db.get('SELECT * FROM weight_entries WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 1', req.userId);
-    const goals = await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId);
     const profile = cleanUser(user);
     if (user.photo_data) {
       profile.photo = photos.dataUrl(user.photo_data, user.photo_mime);
     }
     profile.imc = imc;
     profile.current_weight = lastWeight ? Number(lastWeight.weight) : null;
-    profile.goals = goals || null;
+    profile.goals = await goals.forDate(req.userId, db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10));
     res.json(profile);
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
