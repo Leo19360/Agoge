@@ -234,7 +234,7 @@ const WATCH_MS = 15 * 1000;
 async function notify(link) {
   const last = watching.get(`${link.id} ${link.peerId}`);
   if (last && Date.now() - last < WATCH_MS) return;
-  await push.sendToUser(link.peerId, { title: 'Agoge', body: 'Nouveau message', url: '/#/coach', tag: 'chat' });
+  await push.sendToUser(link.peerId, { title: 'Agoge', body: 'Nouveau message', url: '/#/discussion', tag: 'chat' });
 }
 
 router.get('/links/:id/messages', handle([

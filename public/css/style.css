@@ -156,7 +156,8 @@ h3 { font-size: 19px; letter-spacing: .02em; }
   z-index: 20;
   inset: auto 0 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr); /* 5 onglets, 6 avec la discussion */
   height: calc(var(--nav-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
   background: var(--surface);
@@ -173,6 +174,7 @@ h3 { font-size: 19px; letter-spacing: .02em; }
   font-size: 12px;
   font-weight: 600;
 }
+@media (max-width: 359px) { .nav a { font-size: 11px; } }
 .nav [data-icon] { font-size: 20px; }
 .nav a[aria-current] { color: var(--text); }
 .nav a[aria-current] [data-icon] { color: var(--accent); }
@@ -203,7 +205,7 @@ h3 { font-size: 19px; letter-spacing: .02em; }
     position: sticky;
     inset: 0 auto auto;
     grid-column: 1;
-    grid-template-columns: 1fr;
+    grid-auto-flow: row;
     align-content: start;
     align-self: start;
     height: min(100%, 100dvh); /* le menu reste visible en bas d'une longue page */

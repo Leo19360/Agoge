@@ -62,7 +62,7 @@ La première commande fait une copie tout de suite, jamais effacée automatiquem
 
 ## Coach et athlète
 
-Depuis Profil, « Coach » relie deux comptes. Le coach crée un code et l'envoie lui-même ; l'athlète voit qui l'invite, puis accepte. Un compte peut avoir un coach et des athlètes à la fois. Le coach ne voit que ce que l'athlète lui envoie dans la discussion. Ses séances, objectifs et repas ne changent le compte de l'athlète que lorsque celui-ci touche « Ajouter ». Chacun peut couper le lien : la discussion est effacée, les séances ajoutées restent, et les objectifs d'avant reviennent.
+Depuis Profil, « Coach » relie deux comptes. Le coach crée un code et l'envoie lui-même ; l'athlète voit qui l'invite, puis accepte. Un compte peut avoir un coach et des athlètes à la fois. Dès qu'un compte est relié, l'onglet « Discussion » apparaît dans le menu : il ouvre la discussion, ou la liste s'il y en a plusieurs. Le coach ne voit que ce que l'athlète lui envoie dans la discussion. Ses séances, objectifs et repas ne changent le compte de l'athlète que lorsque celui-ci touche « Ajouter ». Chacun peut couper le lien : la discussion est effacée, les séances ajoutées restent, et les objectifs d'avant reviennent.
 
 Les messages et les photos sont chiffrés dans l'appareil (`public/js/chatCrypto.js`). La clé privée n'arrive sur le serveur que chiffrée, par le mot de passe et par un code de secours. Après un mot de passe oublié, elle revient par un appareil qui l'a encore, par le code de secours ou par l'ancien mot de passe. Sans aucun des trois, les anciens messages sont perdus.
 

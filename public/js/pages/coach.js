@@ -21,6 +21,7 @@ const CoachPage = (() => {
     if (!window.isSecureContext) throw new Error("L'espace coach demande que le site soit ouvert en https.");
     const [status, links] = await Promise.all([ChatKeys.status(), API.coach.overview(UI.today())]);
     overview = links;
+    invited = links.invites.length > 0;
     return { status, ...links };
   }
 
@@ -101,6 +102,35 @@ const CoachPage = (() => {
       <li>Ce que tu ajoutes à ton compte (séances, objectifs, repas) est enregistré comme le reste du site, sans ce chiffrement.</li>
       <li>Couper le lien efface la discussion pour vous deux.</li>
     </ul>`;
+
+  // ---------- ONGLET DISCUSSION ----------
+  // Une seule discussion : elle s'ouvre directement. Sinon, la liste.
+  async function renderChats() {
+    refreshBadge();
+    let only = null;
+    await UI.view('discussion', loadOverview, ({ coach, athletes }) => {
+      const links = [coach, ...athletes].filter(Boolean);
+      if (links.length === 1) {
+        [only] = links;
+        return html`<div class="loading" role="status">Chargement…</div>`;
+      }
+      if (!links.length) return html`
+        <div class="empty">
+          <h2>Aucune discussion</h2>
+          <p>Relie-toi à ton coach ou invite un athlète pour discuter.</p>
+          <a class="btn btn-primary" href="#/coach">Ouvrir l'espace coach</a>
+        </div>`;
+      return html`
+        <header class="page-head"><h1>Discussions</h1></header>
+        <div class="columns columns-even">
+          ${coach ? html`<section class="panel"><div class="panel-head"><h2>Mon coach</h2></div><ul class="rows">${linkRow(coach)}</ul></section>` : ''}
+          <section class="panel"><div class="panel-head"><h2>Mes athlètes</h2></div><ul class="rows">${athletes.map(linkRow)}</ul></section>
+        </div>`;
+    });
+    if (!only) return;
+    history.replaceState(null, '', `#/coach/chat/${only.id}`);
+    await open(only.id);
+  }
 
   // ---------- INVITATIONS ----------
   const invitationLink = (code) => `${location.origin}/#/coach/${code}`;
@@ -307,7 +337,7 @@ const CoachPage = (() => {
 
   const drawChat = () => html`
     <header class="workout-head">
-      <a class="icon-btn" href="#/coach" aria-label="Retour">${icon('arrowLeft')}</a>
+      <a class="icon-btn" href="${linkCount > 1 ? '#/discussion' : '#/coach'}" aria-label="Retour">${icon('arrowLeft')}</a>
       <div><h1>${chat.peer.name}</h1><p>${chat.role === 'coach' ? 'Ton athlète' : 'Ton coach'}</p></div>
       <button type="button" class="icon-btn" data-act="chat:security" aria-label="Sécurité de la discussion">${icon('lock')}</button>
     </header>
@@ -664,22 +694,41 @@ const CoachPage = (() => {
   // Rien d'autre que les champs attendus : le message vient d'un autre appareil
   const cleanItems = (items) => items.map((i) => Object.fromEntries(['food_name', 'quantity', 'unit', 'source', 'source_ref', 'image_url', 'calories', 'proteins', 'carbs', 'fats'].map((key) => [key, i[key] ?? null])));
 
-  // ---------- MESSAGES À LIRE ----------
+  // ---------- ONGLET ET MESSAGES À LIRE ----------
+  // L'onglet n'existe que pour un compte relié. L'appareil s'en souvient, pour que le menu ne bouge pas à l'ouverture.
+  const TAB_KEY = 'agoge_discussion';
   let badgeTimer = null;
-  let hasLinks = true;
-  async function refreshBadge() {
-    const badge = document.getElementById('chat-badge');
-    const { links, count } = await API.coach.unread().catch(() => ({ links: hasLinks ? 1 : 0, count: 0 }));
-    hasLinks = links > 0;
-    badge.hidden = !count;
-    UI.setHtml(badge, html`${count > 99 ? '99+' : count}<span class="visually-hidden"> à lire</span>`);
+  let linkCount = null;  // null : pas encore connu
+  let invited = false;   // un code envoyé peut être accepté à tout moment
+  let unread = 0;
+
+  function showTab(visible) {
+    document.getElementById('chat-tab').hidden = !visible;
+    if (visible) localStorage.setItem(TAB_KEY, API.accountId());
+    else localStorage.removeItem(TAB_KEY);
   }
-  // Sans lien, un seul appel à l'ouverture d'Agoge
+
+  async function refreshBadge() {
+    const account = API.accountId();
+    const state = await API.coach.unread().catch(() => null);
+    if (!state || account !== API.accountId()) return;
+    const changed = linkCount !== null && (state.links !== linkCount || state.count !== unread);
+    linkCount = state.links;
+    unread = state.count;
+    showTab(linkCount > 0);
+    const badge = document.getElementById('chat-badge');
+    badge.hidden = !unread;
+    UI.setHtml(badge, html`${unread > 99 ? '99+' : unread}<span class="visually-hidden"> à lire</span>`);
+    if (changed && location.hash === '#/discussion') App.refresh();
+  }
+
+  // Sans lien ni code envoyé, un seul appel à l'ouverture d'Agoge
   function watch() {
     clearInterval(badgeTimer);
-    hasLinks = true;
+    linkCount = null;
+    showTab(localStorage.getItem(TAB_KEY) === String(API.accountId()));
     refreshBadge();
-    badgeTimer = setInterval(() => { if (hasLinks && !document.hidden && API.getToken()) refreshBadge(); }, 60000);
+    badgeTimer = setInterval(() => { if ((linkCount !== 0 || invited) && !document.hidden && API.getToken()) refreshBadge(); }, 60000);
   }
 
   const securityHtml = async () => {
@@ -949,10 +998,13 @@ const CoachPage = (() => {
     ChatKeys.lock();
     overview = null;
     draft = null;
+    invited = false;
+    unread = 0;
+    showTab(false);
     document.getElementById('chat-badge').hidden = true;
   });
 
-  return { render, open, watch };
+  return { render, renderChats, open, watch };
 })();
 
 window.CoachPage = CoachPage;
