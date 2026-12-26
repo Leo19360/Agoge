@@ -212,7 +212,7 @@ test('espace coach', async (t) => {
     await write(coach, coach.keys, link, { kind: 'text', text: `${secret} bien reçu` });
     assert.deepEqual(await readAll(coach, coach.keys, link), [secret, `${secret} bien reçu`]);
     assert.deepEqual(await readAll(athlete, athlete.keys, link), [secret, `${secret} bien reçu`]);
-    assert.deepEqual(pushes, [{ userId: coach.id, title: 'Agoge', body: 'Nouveau message', url: '/#/discussion', tag: 'chat' }], 'rien à l’athlète, qui lit la discussion');
+    assert.deepEqual(pushes, [{ userId: coach.id, title: 'Agoge', body: 'Nouveau message', url: '/#/coach', tag: 'chat' }], 'rien à l’athlète, qui lit la discussion');
 
     assert.equal((await ok(coach, 'GET', '/coach/unread')).count, 1);
     await ok(coach, 'PUT', `/coach/links/${link}/read`, { message: id });

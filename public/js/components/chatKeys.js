@@ -132,7 +132,7 @@ const createChatKeys = ({ api, account, store }) => {
     await api.check(password);
     const { key } = await api.get();
     const pkcs8 = await exportCopy(key.public_key) || await ChatCrypto.unwrap(key, password, key.public_key);
-    if (!pkcs8) throw new Error("Retrouve d'abord ta clé dans l'espace coach");
+    if (!pkcs8) throw new Error("Retrouve d'abord ta clé dans l'onglet Coaching");
     const code = ChatCrypto.newRecoveryCode();
     const { salt, wrapped } = await ChatCrypto.wrap(pkcs8, ChatCrypto.cleanRecoveryCode(code));
     return { code, commit: () => api.setRecovery({ key_id: key.id, password, recovery_salt: salt, recovery_wrapped: wrapped }) };

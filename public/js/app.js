@@ -1,7 +1,7 @@
 /* ============================================
    AGOGE - Démarrage, connexion et navigation
    Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil,
-   #/discussion, #/coach, #/coach/CODE (invitation), #/coach/chat/12
+   #/coach, #/coach/CODE (invitation), #/coach/chat/12
    ============================================ */
 const App = (() => {
   const { on, toast } = UI;
@@ -14,7 +14,6 @@ const App = (() => {
     alimentation: () => NutritionPage.render(),
     physique: () => BodyPage.render(),
     profil: () => ProfilePage.render(),
-    discussion: () => CoachPage.renderChats(),
     coach: (param, id) => {
       if (param === 'chat' && Number(id)) return CoachPage.open(Number(id));
       // Le code ne sert qu'une fois : il quitte l'adresse, pour qu'actualiser la page ne le repropose pas
@@ -33,7 +32,7 @@ const App = (() => {
     if ($('app').hidden) return;
     UI.closeAllModals();
     const { name, params } = currentRoute();
-    const section = { progression: 'seances', coach: params[0] === 'chat' ? 'discussion' : 'profil' }[name] || name;
+    const section = name === 'progression' ? 'seances' : name;
     document.querySelectorAll('.nav a').forEach((link) => {
       if (link.hash === `#/${section}`) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');

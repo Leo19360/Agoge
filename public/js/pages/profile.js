@@ -68,13 +68,6 @@ const ProfilePage = (() => {
             </div>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>Coach</h2></div>
-            <p class="muted">Relie-toi à ton coach, ou entraîne quelqu'un : séances, objectifs, repas et discussion privée.</p>
-            <div class="account-actions">
-              <a class="btn" href="#/coach">${icon('chat')} Ouvrir l'espace coach</a>
-            </div>
-          </section>
-          <section class="panel">
             <div class="panel-head"><h2>Rappels</h2></div>
             <p class="muted">Une notification pour ta séance, tes repas, ta pesée ou ton eau.</p>
             <div class="account-actions">
