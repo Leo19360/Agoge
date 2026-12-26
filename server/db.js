@@ -485,6 +485,81 @@ const TABLES = [
     expires_at DATETIME NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // Clé de discussion d'un compte ; la dernière ligne est la clé actuelle. La clé privée n'arrive ici
+  // que chiffrée, une fois par le mot de passe et une fois par le code de secours.
+  // stale : le mot de passe a changé sans que la copie chiffrée suive.
+  `CREATE TABLE IF NOT EXISTS user_keys (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    public_key VARCHAR(100) NOT NULL,
+    salt VARCHAR(40) NULL,
+    wrapped VARCHAR(600) NULL,
+    recovery_salt VARCHAR(40) NULL,
+    recovery_wrapped VARCHAR(600) NULL,
+    stale TINYINT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS coach_invites (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    coach_id INT NOT NULL,
+    code_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    FOREIGN KEY (coach_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // Un seul coach par athlète. Tout ce qui dépend du lien disparaît avec lui.
+  `CREATE TABLE IF NOT EXISTS coach_links (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    coach_id INT NOT NULL,
+    athlete_id INT NOT NULL UNIQUE,
+    coach_read_id INT NOT NULL DEFAULT 0,
+    athlete_read_id INT NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (coach_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (athlete_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // iv, body et attachment sont illisibles pour le serveur
+  `CREATE TABLE IF NOT EXISTS coach_messages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    link_id INT NOT NULL,
+    sender_id INT NOT NULL,
+    sender_key_id INT NOT NULL,
+    recipient_key_id INT NOT NULL,
+    iv VARCHAR(24) NOT NULL,
+    body MEDIUMBLOB NULL,
+    attachment MEDIUMBLOB NULL,
+    size INT NOT NULL,
+    withdrawn TINYINT(1) NOT NULL DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (link_id) REFERENCES coach_links(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // Objectifs du coach acceptés par l'athlète ; ceux du compte restent dans goals
+  `CREATE TABLE IF NOT EXISTS coach_goals (
+    link_id INT PRIMARY KEY,
+    calories DOUBLE NOT NULL,
+    proteins DOUBLE NOT NULL,
+    carbs DOUBLE NOT NULL,
+    fats DOUBLE NOT NULL,
+    rest_calories DOUBLE NULL,
+    rest_proteins DOUBLE NULL,
+    rest_carbs DOUBLE NULL,
+    rest_fats DOUBLE NULL,
+    message_id INT NOT NULL,
+    FOREIGN KEY (link_id) REFERENCES coach_links(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS coach_days (
+    link_id INT NOT NULL,
+    date VARCHAR(20) NOT NULL,
+    type VARCHAR(10) NOT NULL,
+    PRIMARY KEY (link_id, date),
+    FOREIGN KEY (link_id) REFERENCES coach_links(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 
@@ -568,11 +643,25 @@ async function migrateV3() {
     ['notification_settings', "timezone VARCHAR(64) NULL"],
     ['body_measurements', "forearms DOUBLE NULL AFTER arms"],
     ['body_measurements', "calves DOUBLE NULL AFTER thighs"],
-    ['body_measurements', "neck DOUBLE NULL AFTER shoulders"]
+    ['body_measurements', "neck DOUBLE NULL AFTER shoulders"],
+    ['sessions', "coach_link_id INT NULL"],
+    ['sessions', "coach_ref VARCHAR(40) NULL"],
+    ['sessions', "coach_version INT NULL"]
   ];
   for (const [table, def] of cols) {
     await addColumnIfMissing(table, def);
   }
+}
+
+// Une séance du coach redevient une séance ordinaire quand le lien est coupé.
+// Sans cette règle dans la base, elle resterait bloquée : une erreur arrête donc init(), qui sera relancé.
+async function linkCoachSessions() {
+  const rows = await all(
+    `SELECT 1 FROM information_schema.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sessions' AND COLUMN_NAME = 'coach_link_id' AND REFERENCED_TABLE_NAME = 'coach_links'`
+  );
+  if (rows.length) return;
+  await run('ALTER TABLE sessions ADD CONSTRAINT fk_sessions_coach_link FOREIGN KEY (coach_link_id) REFERENCES coach_links(id) ON DELETE SET NULL');
 }
 
 // ---- Seed : librairie d'exercices par défaut (globale, user_id=0) ----
@@ -724,6 +813,7 @@ async function init() {
   await migratePhotosColumn();
   await migrateSessionsColumns();
   await migrateV3();
+  await linkCoachSessions();
   await seedExerciseLibrary();
   await seedSystemUser();
   await seedGenericFoods();

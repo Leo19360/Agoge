@@ -28,6 +28,11 @@ module.exports = {
   // Chaque demande de lien peut envoyer un e-mail : toutes comptent, même réussies
   reset: limiter(HOUR, 5, 'Trop de demandes, réessaie dans une heure'),
 
+  // Codes d'invitation : seuls les essais ratés comptent, par compte. À placer après authMiddleware.
+  code: limiter(HOUR, 15, 'Trop de codes essayés, réessaie dans une heure', { skipSuccessfulRequests: true, keyGenerator: (req) => `compte ${req.userId}` }),
+  invite: limiter(HOUR, 30, "Trop d'invitations créées, réessaie dans une heure", { keyGenerator: (req) => `compte ${req.userId}` }),
+  message: limiter(MINUTE, 40, 'Tu envoies trop de messages, attends une minute', { keyGenerator: (req) => `compte ${req.userId}` }),
+
   testPush: limiter(10 * MINUTE, 5, 'Attends quelques minutes avant un nouvel essai'),
 
   // Photos et exports : jusqu'à 100 Mo par réponse. À placer après authMiddleware.

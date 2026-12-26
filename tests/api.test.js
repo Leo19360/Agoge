@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { lockDatabase } = require('./helpers');
 
 const OFF_PRODUCTS = {
   '3017620422003': {
@@ -72,6 +73,7 @@ test('API', async (t) => {
   process.env.DATABASE_URL = process.env.MYSQL_URL = process.env.MYSQL_DATABASE_URL = '';
   const uploadsDir = process.env.UPLOADS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agoge-photos-'));
   const backupDir = process.env.BACKUP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agoge-'));
+  const release = await lockDatabase();
   const db = require('../server/db');
   const server = http.createServer(require('../server/app'));
   t.after(async () => {
@@ -81,6 +83,7 @@ test('API', async (t) => {
     fs.rmSync(backupDir, { recursive: true });
     fs.rmSync(uploadsDir, { recursive: true });
     await db.close();
+    await release();
   });
 
   try {

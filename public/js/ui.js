@@ -208,6 +208,20 @@ const UI = (() => {
     return canvas;
   }
 
+  // ---------- FICHIERS ----------
+  async function saveFile(file) {
+    // Agoge installé sur iPhone : seul le menu de partage permet d'enregistrer un fichier
+    if (navigator.standalone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') throw e; });
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60 * 1000);
+  }
+
   // ---------- COMPOSANTS ----------
   function goalState(value, goal) {
     if (!(goal > 0)) return '';
@@ -273,7 +287,7 @@ const UI = (() => {
   return {
     html, icon, setHtml, num, parse,
     today, iso, addDays, formatDate, relativeDay,
-    on, modal, topModal, closeModal, closeAllModals, confirm, toast, redraw,
+    on, modal, topModal, closeModal, closeAllModals, confirm, toast, redraw, saveFile,
     view, resetView,
     calorieRing, macroBar, daySummary, waterPanel
   };

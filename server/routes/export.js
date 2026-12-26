@@ -57,10 +57,20 @@ async function everything(userId) {
   const exercises = nest(await children('exercises', 'session_id', 'sessions'), sets, 'exercise_id', 'sets');
   const rows = await byUser('photos', userId);
 
+  // Les messages n'y sont pas : le serveur ne sait pas les lire
+  const links = await db.all(
+    `SELECT IF(l.coach_id = ?, 'coach', 'athlète') AS my_role, COALESCE(NULLIF(u.first_name, ''), u.name) AS with_name, l.created_at AS since
+     FROM coach_links l JOIN users u ON u.id = IF(l.coach_id = ?, l.athlete_id, l.coach_id)
+     WHERE l.coach_id = ? OR l.athlete_id = ? ORDER BY l.id`, userId, userId, userId, userId
+  );
+  const mine = (table) => db.all(`SELECT t.* FROM ${table} t JOIN coach_links l ON l.id = t.link_id WHERE l.athlete_id = ?`, userId);
+  const coach = { links, goals: (await mine('coach_goals'))[0] || null, days: await mine('coach_days') };
+
   return {
     exported_at: new Date().toISOString(),
     profile: { ...profile, photo: photos.dataUrl(photo_data, photo_mime) },
     goals: (await byUser('goals', userId, 'user_id'))[0] || null,
+    coach,
     reminders: (await byUser('notification_settings', userId, 'user_id'))[0] || null,
     sessions: nest(await byUser('sessions', userId), exercises, 'session_id', 'exercises'),
     exercise_library: await byUser('exercise_library', userId),

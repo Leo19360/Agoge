@@ -3,6 +3,7 @@ const db = require('../db');
 const { authMiddleware } = require('./auth');
 const { mergeNutritionResults, loadReferenceFoods, buildSearchTerms, requiredTerms, httpsImage, toGenericFoodRow, toLocalFood } = require('../foodSearch');
 const openFoodFacts = require('../openFoodFacts');
+const goals = require('../goals');
 const { calculateRecipeTotals, resolveRecipeIngredients } = require('../recipeEngine');
 
 const { body, query, param, validationResult } = require('express-validator');
@@ -46,9 +47,9 @@ router.get('/entries', [ query('date').optional().isISO8601() ], async (req, res
     const date = db.normalizeDate(req.query.date) || new Date().toISOString().slice(0, 10);
     const entries = await db.all('SELECT * FROM food_entries WHERE user_id = ? AND date = ? ORDER BY id DESC', req.userId, date);
     const totals = await totalsForDate(req.userId, date);
-    const goal = await db.get('SELECT * FROM goals WHERE user_id = ?', req.userId);
+    const goal = await goals.forDate(req.userId, date);
     const weighing = await db.get('SELECT weight FROM weight_entries WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 1', req.userId);
-    res.json({ date, entries, totals, goal: goal || null, current_weight: weighing ? Number(weighing.weight) : null });
+    res.json({ date, entries, totals, goal, current_weight: weighing ? Number(weighing.weight) : null });
   } catch (e) {
     res.status(500).json({ error: 'Erreur serveur' });
   }
@@ -69,7 +70,7 @@ async function journalResponse(userId, entry) {
   return {
     entry,
     totals: await totalsForDate(userId, entry.date),
-    goal: await db.get('SELECT * FROM goals WHERE user_id = ?', userId) || null
+    goal: await goals.forDate(userId, entry.date)
   };
 }
 
@@ -518,6 +519,11 @@ router.get('/stats', async (req, res) => {
         carbs: found ? Number(found.c) || 0 : 0,
         fats: found ? Number(found.f) || 0 : 0
       });
+    }
+    // Les objectifs du coach peuvent changer entre un jour d'entraînement et un jour de repos
+    const today = await goals.forDate(req.userId, fmt(end));
+    if (today && today.source === 'coach') {
+      for (const day of days) day.goal = (await goals.forDate(req.userId, day.date)).calories;
     }
 
     const n = days.filter(d => d.calories > 0).length;

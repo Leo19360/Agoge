@@ -101,10 +101,10 @@ const API = (() => {
   }
 
   return {
-    getToken, setToken, syncNow,
+    getToken, setToken, accountId, syncNow,
     login: (data) => authenticate('/api/auth/login', data),
     register: (data) => authenticate('/api/auth/register', data),
-    profile: () => get('/api/auth/profile'),
+    profile: (date) => get(`/api/auth/profile${date ? `?date=${date}` : ''}`),
     authOptions: () => send('/api/auth/options'),
     forgotPassword: (email) => send('/api/auth/forgot', { method: 'POST', body: { email } }),
     resetPassword: (token, password) => authenticate('/api/auth/reset', { token, password }),
@@ -151,9 +151,38 @@ const API = (() => {
     meals: {
       list: () => get('/api/meals'),
       create: (data) => send('/api/meals', { method: 'POST', body: data }),
+      import: (data) => send('/api/meals/import', { method: 'POST', body: data }),
       remove: (id) => send(`/api/meals/${id}`, { method: 'DELETE' }),
       add: (id, data) => write('POST', `/api/meals/${id}/add`, data),
       copy: (data) => write('POST', '/api/meals/copy', data)
+    },
+
+    // Jamais de cache ni de file d'attente ici : rien de la discussion ne reste en clair dans l'appareil
+    coach: {
+      overview: (date) => send(`/api/coach?date=${date}`),
+      unread: () => send('/api/coach/unread'),
+      invite: () => send('/api/coach/invites', { method: 'POST', body: {} }),
+      dropInvite: (id) => send(`/api/coach/invites/${id}`, { method: 'DELETE' }),
+      checkCode: (code) => send('/api/coach/invites/check', { method: 'POST', body: { code } }),
+      accept: (code) => send('/api/coach/invites/accept', { method: 'POST', body: { code } }),
+      cut: (id) => send(`/api/coach/links/${id}`, { method: 'DELETE' }),
+      messages: (id, options) => send(`/api/coach/links/${id}/messages?${new URLSearchParams(options)}`),
+      send: (id, data) => send(`/api/coach/links/${id}/messages`, { method: 'POST', body: data }),
+      attachment: (id, message) => send(`/api/coach/links/${id}/messages/${message}/attachment`),
+      withdraw: (id, message) => send(`/api/coach/links/${id}/messages/${message}`, { method: 'DELETE' }),
+      read: (id, message) => send(`/api/coach/links/${id}/read`, { method: 'PUT', body: { message } }),
+      goals: () => send('/api/coach/goals'),
+      addGoals: (data) => send('/api/coach/goals', { method: 'PUT', body: data }),
+      dropGoals: () => send('/api/coach/goals', { method: 'DELETE' }),
+      setDay: (data) => send('/api/coach/day', { method: 'PUT', body: data }),
+      addWorkout: (data) => send('/api/coach/workouts', { method: 'POST', body: data }),
+      keys: {
+        get: () => send('/api/coach/keys'),
+        check: (password) => send('/api/coach/keys/check', { method: 'POST', body: { password } }),
+        create: (data) => send('/api/coach/keys', { method: 'POST', body: data }),
+        setPassword: (data) => send('/api/coach/keys/password', { method: 'PUT', body: data }),
+        setRecovery: (data) => send('/api/coach/keys/recovery', { method: 'PUT', body: data })
+      }
     },
 
     reminders: {

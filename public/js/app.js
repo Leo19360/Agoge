@@ -1,6 +1,7 @@
 /* ============================================
    AGOGE - Démarrage, connexion et navigation
-   Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil
+   Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil,
+   #/coach, #/coach/CODE (invitation), #/coach/chat/12
    ============================================ */
 const App = (() => {
   const { on, toast } = UI;
@@ -12,24 +13,31 @@ const App = (() => {
     progression: () => SessionsPage.renderProgress(),
     alimentation: () => NutritionPage.render(),
     physique: () => BodyPage.render(),
-    profil: () => ProfilePage.render()
+    profil: () => ProfilePage.render(),
+    coach: (param, id) => {
+      if (param === 'chat' && Number(id)) return CoachPage.open(Number(id));
+      // Le code ne sert qu'une fois : il quitte l'adresse, pour qu'actualiser la page ne le repropose pas
+      if (param) history.replaceState(null, '', '#/coach');
+      return CoachPage.render(param);
+    }
   };
 
   function currentRoute() {
-    const [name, param] = location.hash.replace(/^#\/?/, '').split('/');
-    return ROUTES[name] ? { name, param } : { name: 'accueil' };
+    const [name, param, extra] = location.hash.replace(/^#\/?/, '').split('/');
+    if (name === 'coach') return { name, params: [param, extra] };
+    return ROUTES[name] ? { name, params: [param && Number(param)] } : { name: 'accueil', params: [] };
   }
 
   function renderRoute() {
     if ($('app').hidden) return;
     UI.closeAllModals();
-    const { name, param } = currentRoute();
-    const section = name === 'progression' ? 'seances' : name;
+    const { name, params } = currentRoute();
+    const section = { progression: 'seances', coach: 'profil' }[name] || name;
     document.querySelectorAll('.nav a').forEach((link) => {
       if (link.hash === `#/${section}`) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
-    ROUTES[name](param && Number(param));
+    ROUTES[name](...params);
   }
 
   function navigate(path) {
@@ -39,8 +47,8 @@ const App = (() => {
 
   // Recharge les données de la page affichée, sans fermer ce que l'utilisateur est en train de faire
   function refresh() {
-    const { name, param } = currentRoute();
-    return ROUTES[name](param && Number(param));
+    const { name, params } = currentRoute();
+    return ROUTES[name](...params);
   }
 
   // ---------- CONNEXION ----------
@@ -69,7 +77,11 @@ const App = (() => {
     renderRoute();
     sync();
     Reminders.sync().catch(() => {});
+    CoachPage.watch();
   }
+
+  // Avec le mot de passe tapé, l'appareil retrouve la clé de discussion sans rien demander
+  const openChat = (password) => { ChatKeys.login(password).catch((e) => console.warn('Clé de discussion :', e.message)); };
 
   function checkPasswords(data) {
     if (data.password !== data.password_confirm) throw new Error('Les mots de passe ne correspondent pas');
@@ -97,7 +109,11 @@ const App = (() => {
       button.disabled = false;
     });
 
-    bind($('login-form'), (data) => API.login(data));
+    bind($('login-form'), async (data) => {
+      const user = await API.login(data);
+      openChat(data.password);
+      return user;
+    });
     bind($('register-form'), (data) => {
       checkPasswords(data);
       return API.register(data);
@@ -111,6 +127,7 @@ const App = (() => {
     bind($('reset-form'), async (data) => {
       checkPasswords(data);
       const user = await API.resetPassword(resetToken(), data.password);
+      openChat(data.password);
       history.replaceState(null, '', '/');
       toast('Mot de passe changé');
       return user;

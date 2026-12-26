@@ -62,12 +62,12 @@ const Charts = (() => {
     });
   }
 
-  // days : [{ date, calories }] ; goal : objectif de calories ou 0
+  // days : [{ date, calories, goal? }] ; goal : objectif de calories ou 0. Un jour peut avoir le sien (repos fixé par le coach).
   function calories(el, days, goal) {
     mount(el, (width) => {
       const height = 170;
       const pad = { top: 22, bottom: 24 };
-      const max = Math.max(goal || 0, ...days.map((d) => d.calories), 1);
+      const max = Math.max(goal || 0, ...days.flatMap((d) => [d.calories, d.goal || 0]), 1);
       const slot = width / days.length;
       const bar = Math.min(44, slot - 8);
       const y = (v) => pad.top + (1 - v / max) * (height - pad.top - pad.bottom);
@@ -84,7 +84,8 @@ const Charts = (() => {
               </g>`;
           })}
           <line class="chart-base" x1="0" x2="${width}" y1="${y(0)}" y2="${y(0)}"></line>
-          ${goal > 0 ? html`<line class="chart-goal" x1="0" x2="${width}" y1="${y(goal)}" y2="${y(goal)}"></line>` : ''}
+          ${days.some((d) => d.goal > 0) ? days.map((d, i) => html`<line class="chart-goal" x1="${slot * i}" x2="${slot * (i + 1)}" y1="${y(d.goal)}" y2="${y(d.goal)}"></line>`)
+            : goal > 0 ? html`<line class="chart-goal" x1="0" x2="${width}" y1="${y(goal)}" y2="${y(goal)}"></line>` : ''}
         </svg>`;
     });
   }
