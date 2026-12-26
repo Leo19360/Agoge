@@ -363,11 +363,13 @@ router.put('/day', handle([
   res.json({ goal: await goals.forDate(req.userId, date) });
 }));
 
-// Une charge que le coach n'a pas fixée garde celle de l'athlète
+// Une charge que le coach n'a pas fixée garde celle de l'athlète.
+// Un exercice présent deux fois : le premier va avec le premier, le second avec le second.
 function keepWeights(exercises, previous) {
-  const before = new Map(previous.map((ex) => [exerciseKey(ex.name), ex.sets]));
+  const before = new Map();
+  for (const ex of previous) before.set(exerciseKey(ex.name), [...(before.get(exerciseKey(ex.name)) || []), ex.sets]);
   return exercises.map((ex) => {
-    const old = before.get(exerciseKey(ex.name)) || [];
+    const old = (before.get(exerciseKey(ex.name)) || []).shift() || [];
     const count = Number(ex.nb_sets) || (ex.sets || []).length || 3;
     const sets = Array.from({ length: count }, (_, i) => {
       const set = (ex.sets || [])[i] || {};
@@ -382,27 +384,32 @@ router.post('/workouts', handle([
   ...validators.sessionCreate,
   body('exercises').isArray({ min: 1 }),
   body('ref').isString().bail().matches(/^[\w-]{8,40}$/),
-  body('version').isInt({ min: 1, max: 100000 }).toInt()
+  body('version').isInt({ min: 1, max: 2147483647 }).toInt()
 ], async (req, res) => {
   const link = await athleteLink(req);
   const { ref, version, exercises, notes } = req.body;
   const name = db.sanitizeText(req.body.name, { maxLength: 255 });
   const safeNotes = db.sanitizeText(notes, { maxLength: 2000 }) || '';
-  const existing = await db.get('SELECT id, coach_version FROM sessions WHERE user_id = ? AND coach_link_id = ? AND coach_ref = ? AND is_template = 1', req.userId, link.id, ref);
-  if (existing && Number(existing.coach_version) >= version) throw new Refusal(409, 'Tu as déjà cette version de la séance');
-  if (!existing) {
-    const info = await db.run(
-      'INSERT INTO sessions (user_id, name, date, notes, is_template, coach_link_id, coach_ref, coach_version) VALUES (?,?,?,?,1,?,?,?)',
-      req.userId, name, new Date().toISOString().slice(0, 10), safeNotes, link.id, ref, version
-    );
-    await insertExercises(info.lastInsertRowid, exercises);
-    return res.status(201).json(await getSessionFull(info.lastInsertRowid, req.userId));
-  }
-  const previous = await getSessionFull(existing.id, req.userId);
-  await db.run('UPDATE sessions SET name = ?, notes = ?, coach_version = ? WHERE id = ?', name, safeNotes, version, existing.id);
-  await db.run('DELETE FROM exercises WHERE session_id = ?', existing.id);
-  await insertExercises(existing.id, keepWeights(exercises, previous.exercises));
-  return res.json(await getSessionFull(existing.id, req.userId));
+  const { sessionId, created } = await db.transaction(async (tx) => {
+    // Une demande à la fois par lien : deux appuis rapides n'ajoutent pas la séance deux fois
+    if (!(await tx.get('SELECT id FROM coach_links WHERE id = ? FOR UPDATE', link.id))) throw new Refusal(404, 'Lien introuvable');
+    const existing = await tx.get('SELECT id, coach_version FROM sessions WHERE user_id = ? AND coach_link_id = ? AND coach_ref = ? AND is_template = 1', req.userId, link.id, ref);
+    if (existing && Number(existing.coach_version) >= version) throw new Refusal(409, 'Tu as déjà cette version de la séance');
+    if (!existing) {
+      const { lastInsertRowid } = await tx.run(
+        'INSERT INTO sessions (user_id, name, date, notes, is_template, coach_link_id, coach_ref, coach_version) VALUES (?,?,?,?,1,?,?,?)',
+        req.userId, name, new Date().toISOString().slice(0, 10), safeNotes, link.id, ref, version
+      );
+      await insertExercises(lastInsertRowid, exercises, tx);
+      return { sessionId: lastInsertRowid, created: true };
+    }
+    const previous = await getSessionFull(existing.id, req.userId, tx);
+    await tx.run('UPDATE sessions SET name = ?, notes = ?, coach_version = ? WHERE id = ?', name, safeNotes, version, existing.id);
+    await tx.run('DELETE FROM exercises WHERE session_id = ?', existing.id);
+    await insertExercises(existing.id, keepWeights(exercises, previous.exercises), tx);
+    return { sessionId: existing.id, created: false };
+  });
+  res.status(created ? 201 : 200).json(await getSessionFull(sessionId, req.userId));
 }));
 
 module.exports = router;

@@ -32,7 +32,7 @@ const CoachPage = (() => {
     afterOpen = null;
     refreshBadge();
     const page = UI.view('coach', loadOverview, draw);
-    if (code) page.then(() => { if (overview) checkCode(code); });
+    if (code) page.then(() => overview && checkCode(code)).catch((e) => toast(e.message, 'error'));
     return page;
   }
 
@@ -363,37 +363,39 @@ const CoachPage = (() => {
     </details>`;
 
   // ---------- DISCUSSION : CHARGER ----------
-  async function fetchMessages(options) {
-    const page = await API.coach.messages(chat.id, options);
-    chat.role = page.role;
-    chat.peer = page.peer;
+  // `target` : la discussion demandée, qui n'est peut-être plus celle affichée quand la réponse arrive
+  async function fetchMessages(options, target) {
+    const page = await API.coach.messages(target.id, options);
+    // Les clés sont vérifiées à chaque fois, avant de pouvoir servir à un envoi
+    const unknownKeys = await ChatKeys.unknownPeerKeys(target.id, page.peer.keys.map((k) => k.public_key));
+    Object.assign(target, { role: page.role, peer: page.peer, unknownKeys });
     const removed = new Set(page.withdrawn);
-    for (const message of chat.messages.values()) if (removed.has(message.id)) message.content = { kind: 'withdrawn' };
+    for (const message of target.messages.values()) if (removed.has(message.id)) message.content = { kind: 'withdrawn' };
     for (const row of page.messages) {
-      if (!chat.messages.has(row.id)) chat.messages.set(row.id, { ...row, body: null, mine: row.sender_id === API.accountId(), content: await read(row) });
+      if (!target.messages.has(row.id)) target.messages.set(row.id, { ...row, body: null, mine: row.sender_id === API.accountId(), content: await read(row, target) });
     }
     return page;
   }
 
   // La clé partagée avec une des clés de l'autre personne, calculée une fois
-  function sharedKey(peerKeyId) {
-    if (!chat.shared.has(peerKeyId)) {
-      const peerKey = chat.peer.keys.find((k) => k.id === peerKeyId);
-      chat.shared.set(peerKeyId, peerKey
-        ? ChatCrypto.linkKey(ChatKeys.ready().privateKey, peerKey.public_key, chat.id)
-        : Promise.reject(new Error('Clé inconnue')));
+  async function sharedKey(peerKeyId, target) {
+    const peerKey = target.peer.keys.find((k) => k.id === peerKeyId);
+    if (!peerKey) throw new Error('Clé inconnue');
+    if (!target.shared.has(peerKey.public_key)) {
+      target.shared.set(peerKey.public_key, ChatCrypto.linkKey(ChatKeys.ready().privateKey, peerKey.public_key, target.id));
     }
-    return chat.shared.get(peerKeyId);
+    return target.shared.get(peerKey.public_key);
   }
 
   const peerKeyOf = (row) => (row.sender_id === API.accountId() ? row.recipient_key_id : row.sender_key_id);
 
-  async function read(row) {
+  async function read(row, target) {
     if (row.withdrawn) return { kind: 'withdrawn' };
     const ownKey = row.sender_id === API.accountId() ? row.sender_key_id : row.recipient_key_id;
     if (ownKey !== ChatKeys.ready().id) return { kind: 'lost' };
     try {
-      return await ChatCrypto.decrypt(await sharedKey(peerKeyOf(row)), chat.id, row.sender_id, row);
+      const content = await ChatCrypto.decrypt(await sharedKey(peerKeyOf(row), target), target.id, row.sender_id, row);
+      return content && typeof content.kind === 'string' ? content : { kind: 'broken' };
     } catch (e) {
       return { kind: 'broken' };
     }
@@ -401,18 +403,14 @@ const CoachPage = (() => {
 
   const newChat = (id) => ({ id: Number(id), messages: new Map(), shared: new Map(), more: false, unknownKeys: [], sessions: [], goals: null });
   const sorted = () => [...chat.messages.values()].sort((a, b) => a.id - b.id);
-  const lastId = () => Math.max(0, ...chat.messages.keys());
-
-  async function loadPeerKeys() {
-    chat.unknownKeys = await ChatKeys.unknownPeerKeys(chat.id, chat.peer.keys.map((k) => k.public_key));
-  }
+  const lastId = (target) => Math.max(0, ...target.messages.keys());
 
   // Ce que l'athlète a déjà ajouté, pour proposer « Ajouter » ou « Mettre à jour »
-  async function loadAdded() {
-    if (chat.role !== 'athlete') return;
+  async function loadAdded(target) {
+    if (target.role !== 'athlete') return;
     const [sessions, { goals }] = await Promise.all([API.sessions.list(), API.coach.goals()]);
-    chat.sessions = sessions.filter((s) => s.coach_link_id === chat.id && Number(s.is_template));
-    chat.goals = goals;
+    target.sessions = sessions.filter((s) => s.coach_link_id === target.id && Number(s.is_template));
+    target.goals = goals;
   }
 
   function open(id) {
@@ -420,12 +418,17 @@ const CoachPage = (() => {
       if (!window.isSecureContext) throw new Error("L'espace coach demande que le site soit ouvert en https.");
       const status = await ChatKeys.status();
       if (status.state !== 'ready') return { status };
-      chat = newChat(id);
-      chat.more = (await fetchMessages({})).more;
-      await Promise.all([loadPeerKeys(), loadAdded()]);
-      return { status };
+      const loaded = newChat(id);
+      loaded.more = (await fetchMessages({}, loaded)).more;
+      await loadAdded(loaded);
+      return { status, loaded };
     };
-    return UI.view(`chat-${id}`, load, ({ status }) => (status.state === 'ready' ? drawChat() : html`
+    const show = (loaded) => {
+      closeChat();
+      chat = loaded;
+      return drawChat();
+    };
+    return UI.view(`chat-${id}`, load, ({ status, loaded }) => (loaded ? show(loaded) : html`
       <header class="page-head"><div class="page-title">
         <a class="icon-btn" href="#/coach" aria-label="Retour">${icon('arrowLeft')}</a><h1>Discussion</h1></div></header>
       ${status.state === 'none' ? html`<section class="panel"><p>Active la discussion pour continuer.</p>
@@ -566,7 +569,6 @@ const CoachPage = (() => {
   // ---------- DISCUSSION : SUIVRE ----------
   const POLL_MS = 5000;
   let timer = null;
-  let polling = false;
   const isOpen = () => { const box = document.getElementById('chat'); return Boolean(box && chat && Number(box.dataset.link) === chat.id); };
 
   async function markRead() {
@@ -579,26 +581,24 @@ const CoachPage = (() => {
   }
 
   async function poll() {
-    if (polling || !isOpen()) return;
-    polling = true;
+    if (!isOpen() || chat.polling) return;
     const current = chat;
+    current.polling = true;
+    const state = () => JSON.stringify([current.peer, current.unknownKeys, [...current.messages.values()].map((m) => m.content.kind === 'withdrawn')]);
     try {
-      const before = JSON.stringify([...chat.messages.values()].map((m) => m.content.kind === 'withdrawn'));
-      const keys = chat.peer.keys.length;
+      const before = state();
       let page;
-      do { page = await fetchMessages({ after: lastId() }); } while (page.more && chat === current);
+      do { page = await fetchMessages({ after: lastId(current) }, current); } while (page.more && chat === current);
       if (chat !== current) return;
-      if (chat.peer.keys.length !== keys) await loadPeerKeys();
-      const after = JSON.stringify([...chat.messages.values()].map((m) => m.content.kind === 'withdrawn'));
-      if (before !== after || chat.peer.keys.length !== keys) drawMessages();
+      if (before !== state()) drawMessages();
       await markRead();
     } catch (e) {
-      if (e.status === 404 && isOpen()) { // l'autre personne a coupé le lien
+      if (e.status === 404 && chat === current && isOpen()) { // l'autre personne a coupé le lien
         toast('Ce lien a été coupé', 'error');
         App.navigate('coach');
       }
     } finally {
-      polling = false;
+      current.polling = false;
     }
   }
 
@@ -619,12 +619,12 @@ const CoachPage = (() => {
 
   // ---------- ENVOYER ----------
   // La discussion affichée, ou celle du coach pour un envoi depuis une autre page
-  async function send(content, attachment = null) {
-    if (chat.unknownKeys.length) throw new Error(`La clé de ${chat.peer.name} a changé : ouvre la discussion pour vérifier`);
-    const peerKey = chat.peer.keys[chat.peer.keys.length - 1];
-    const sealed = await ChatCrypto.encrypt(await sharedKey(peerKey.id), chat.id, API.accountId(), content, attachment);
+  async function send(content, attachment = null, target = chat) {
+    if (target.unknownKeys.length) throw new Error(`La clé de ${target.peer.name} a changé : ouvre la discussion pour vérifier`);
+    const peerKey = target.peer.keys[target.peer.keys.length - 1];
+    const sealed = await ChatCrypto.encrypt(await sharedKey(peerKey.id, target), target.id, API.accountId(), content, attachment);
     try {
-      await API.coach.send(chat.id, { ...sealed, sender_key_id: ChatKeys.ready().id, recipient_key_id: peerKey.id });
+      await API.coach.send(target.id, { ...sealed, sender_key_id: ChatKeys.ready().id, recipient_key_id: peerKey.id });
     } catch (e) {
       if (e.status === 409 && isOpen()) App.refresh();
       throw e;
@@ -650,13 +650,11 @@ const CoachPage = (() => {
     if (!coach) throw new Error("Tu n'as pas de coach");
     if (status.state !== 'ready') return App.navigate('coach');
     const session = await API.sessions.get(id);
-    chat = newChat(coach.id);
+    const target = newChat(coach.id);
     // Seulement les clés de l'autre personne : aucun message n'a un numéro aussi grand
-    await fetchMessages({ after: 2147483647 });
-    await loadPeerKeys();
-    if (chat.unknownKeys.length) return App.navigate(`coach/chat/${coach.id}`);
-    await send(resultOf(session));
-    closeChat();
+    await fetchMessages({ after: 2147483647 }, target);
+    if (target.unknownKeys.length) return App.navigate(`coach/chat/${coach.id}`);
+    await send(resultOf(session), null, target);
     button.disabled = true;
     UI.setHtml(button, html`${icon('check')} Envoyé à ${coach.name}`);
     return toast('Résultat envoyé');
@@ -692,10 +690,13 @@ const CoachPage = (() => {
   // ---------- SÉANCES, DIÈTE ET REPAS DU COACH ----------
   const newRef = () => crypto.randomUUID();
 
+  // Jamais deux fois le même numéro, même si une version envoyée entre-temps a été retirée : l'heure, en secondes
+  const nextVersion = (version) => Math.max(version + 1, Math.floor(Date.now() / 1000));
+
   const composeWorkout = (previous) => SessionsPage.compose({
     title: previous && previous.ref ? 'Modifier la séance' : 'Séance pour ton athlète', action: 'Envoyer', program: previous,
     onSave: (program) => sendHere({
-      kind: 'workout', ref: previous && previous.ref ? previous.ref : newRef(), version: previous && previous.ref ? previous.version + 1 : 1,
+      kind: 'workout', ref: previous && previous.ref ? previous.ref : newRef(), version: previous && previous.ref ? nextVersion(previous.version) : 1,
       name: program.name.trim(), exercises: program.exercises
     }, null, 'Séance envoyée')
   });
@@ -781,10 +782,13 @@ const CoachPage = (() => {
 
   async function addWorkout(id) {
     const { ref, version, name, exercises } = contentOf(id);
-    const added = chat.sessions.find((s) => s.coach_ref === ref);
-    if (added && added.done_exercises && !(await UI.confirm('Mettre à jour la séance ?', 'Tu as une séance en cours avec ce programme : ce que tu y as coché sera effacé.', 'Mettre à jour', false))) return;
+    const current = chat;
+    await loadAdded(current);
+    const added = current.sessions.find((s) => s.coach_ref === ref);
+    const started = added && (await API.sessions.get(added.id)).exercises.some((ex) => Number(ex.done) || ex.sets.some((s) => Number(s.done) || s.reps > 0));
+    if (started && !(await UI.confirm('Mettre à jour la séance ?', 'Tu as une séance en cours avec ce programme : les séries que tu y as notées seront effacées.', 'Mettre à jour', false))) return;
     await API.coach.addWorkout({ ref, version, name, exercises });
-    await loadAdded();
+    await loadAdded(current);
     drawMessages();
     toast(added ? 'Séance mise à jour' : 'Séance ajoutée');
   }
@@ -935,15 +939,25 @@ const CoachPage = (() => {
     },
     'chat:older': async () => {
       const height = document.documentElement.scrollHeight;
-      chat.more = (await fetchMessages({ before: Math.min(...chat.messages.keys()) })).more;
+      const current = chat;
+      current.more = (await fetchMessages({ before: Math.min(...current.messages.keys()) }, current)).more;
+      if (chat !== current) return;
       drawMessages();
       window.scrollBy(0, document.documentElement.scrollHeight - height);
     },
     'chat:text': async ({ text }, form) => {
       if (!text.trim()) return;
-      await sendHere({ kind: 'text', text: text.trim() });
-      form.reset();
-      form.elements.text.style.height = '';
+      // Vidé tout de suite : ce qui est tapé pendant l'envoi est le message suivant
+      const area = form.elements.text;
+      area.value = '';
+      area.style.height = '';
+      try {
+        await sendHere({ kind: 'text', text: text.trim() });
+      } catch (e) {
+        area.value = area.value ? `${text}\n${area.value}` : text;
+        area.dispatchEvent(new Event('input'));
+        throw e;
+      }
     },
     'chat:withdraw': async ({ id }) => {
       if (!(await UI.confirm('Retirer ce message ?', 'Son contenu sera effacé pour vous deux. Ce qui a déjà été vu ou ajouté à un compte ne peut pas être repris.', 'Retirer'))) return;
@@ -952,10 +966,12 @@ const CoachPage = (() => {
       drawMessages();
     },
     'chat:photo': async ({ id }) => {
-      const message = chat.messages.get(Number(id));
-      const { attachment } = await API.coach.attachment(chat.id, id);
-      const data = await ChatCrypto.decryptAttachment(await sharedKey(peerKeyOf(message)), chat.id, message.sender_id, message.content.attachment, attachment)
+      const current = chat;
+      const message = current.messages.get(Number(id));
+      const { attachment } = await API.coach.attachment(current.id, id);
+      const data = await ChatCrypto.decryptAttachment(await sharedKey(peerKeyOf(message), current), current.id, message.sender_id, message.content.attachment, attachment)
         .catch(() => { throw new Error('Cette photo est illisible'); });
+      if (chat !== current) return;
       message.url = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
       drawMessages();
       const image = document.querySelector(`.chat-photo[src="${message.url}"]`);
@@ -989,7 +1005,7 @@ const CoachPage = (() => {
     'chat:add-diet': async ({ id }) => {
       const { training, rest } = contentOf(id);
       await API.coach.addGoals({ training, rest: rest || null, message: Number(id) });
-      await loadAdded();
+      await loadAdded(chat);
       drawMessages();
       toast('Objectifs ajoutés. Les tiens sont gardés.');
     },
