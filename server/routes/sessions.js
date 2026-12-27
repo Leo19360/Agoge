@@ -8,13 +8,13 @@ const { exerciseKey, summarize } = require('../progression');
 const router = express.Router();
 router.use(authMiddleware);
 
-async function getSessionFull(sessionId, userId) {
-  const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, userId);
+async function getSessionFull(sessionId, userId, { get, all } = db) {
+  const session = await get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, userId);
   if (!session) return null;
-  const exercises = await db.all('SELECT * FROM exercises WHERE session_id = ? ORDER BY sort_order, id', sessionId);
+  const exercises = await all('SELECT * FROM exercises WHERE session_id = ? ORDER BY sort_order, id', sessionId);
   for (const ex of exercises) {
     ex.key = exerciseKey(ex.name); // relie l'exercice à sa progression
-    ex.sets = await db.all('SELECT * FROM sets WHERE exercise_id = ? ORDER BY set_number', ex.id);
+    ex.sets = await all('SELECT * FROM sets WHERE exercise_id = ? ORDER BY set_number', ex.id);
   }
   session.exercises = exercises;
   session.done_exercises = exercises.filter(e => Number(e.done)).length;
@@ -77,17 +77,17 @@ router.get('/progress', async (req, res) => {
 });
 
 // Ajoute les exercices d'un programme et leurs séries. Les tailles sont limitées par validators.js.
-async function insertExercises(sessionId, exercises) {
+async function insertExercises(sessionId, exercises, { run } = db) {
   for (const [order, ex] of exercises.entries()) {
     const sets = ex.sets || [];
     const count = Number(ex.nb_sets) || sets.length || 3;
-    const { lastInsertRowid: exerciseId } = await db.run(
+    const { lastInsertRowid: exerciseId } = await run(
       'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order) VALUES (?,?,?,?,?,?)',
       sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, count, ex.rest_seconds || 90, order
     );
     for (let i = 0; i < count; i++) {
       const { target_reps: reps, target_weight: weight } = sets[i] || {};
-      await db.run(
+      await run(
         'INSERT INTO sets (exercise_id, set_number, weight, reps, target_reps, target_weight, done) VALUES (?,?,?,0,?,?,0)',
         exerciseId, i + 1, weight || 0, reps || null, weight || 0
       );

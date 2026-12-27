@@ -45,8 +45,8 @@ const API = (() => {
   }
 
   // Lecture : réseau d'abord, dernière version connue si le serveur est injoignable
-  async function get(path) {
-    const key = `${accountId()}:${path}`;
+  async function get(path, cachePath = path) {
+    const key = `${accountId()}:${cachePath}`;
     try {
       const data = await send(path);
       IDB.cacheSet(key, data).catch(() => {});
@@ -104,7 +104,7 @@ const API = (() => {
     getToken, setToken, accountId, syncNow,
     login: (data) => authenticate('/api/auth/login', data),
     register: (data) => authenticate('/api/auth/register', data),
-    profile: (date) => get(`/api/auth/profile${date ? `?date=${date}` : ''}`),
+    profile: (date) => get(`/api/auth/profile${date ? `?date=${date}` : ''}`, '/api/auth/profile'),
     authOptions: () => send('/api/auth/options'),
     forgotPassword: (email) => send('/api/auth/forgot', { method: 'POST', body: { email } }),
     resetPassword: (token, password) => authenticate('/api/auth/reset', { token, password }),

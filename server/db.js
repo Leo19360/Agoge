@@ -138,6 +138,29 @@ async function withConnection(task) {
   }
 }
 
+// Tout ou rien : si `task` échoue ou si la connexion se coupe, la base reste comme avant
+function transaction(task) {
+  return withConnection(async (conn) => {
+    const tx = {
+      get: async (sql, ...params) => (await conn.query(sql, params))[0][0],
+      all: async (sql, ...params) => (await conn.query(sql, params))[0],
+      run: async (sql, ...params) => {
+        const [result] = await conn.query(sql, params);
+        return { lastInsertRowid: result.insertId, changes: result.affectedRows };
+      }
+    };
+    try {
+      await conn.beginTransaction();
+      const result = await task(tx);
+      await conn.commit();
+      return result;
+    } catch (e) {
+      delete e.sql; // comme dans query()
+      throw e; // withConnection ferme la connexion : MySQL annule tout
+    }
+  });
+}
+
 function sanitizeText(value, { maxLength = 255, allowEmpty = true } = {}) {
   if (value === null || value === undefined) return allowEmpty ? null : null;
   const str = String(value).trim();
@@ -825,6 +848,7 @@ module.exports = {
   all,
   run,
   withConnection,
+  transaction,
   pool: getPool,
   init,
   close,

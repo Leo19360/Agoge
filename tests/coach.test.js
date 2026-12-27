@@ -307,6 +307,27 @@ test('espace coach', async (t) => {
     assert.deepEqual(updated.exercises.map((ex) => ex.sets.map((s) => [String(s.target_reps), s.target_weight])), [[['10', 60], ['10', 60]], [['6', 5]]]);
     await refused(409, athlete, 'POST', '/coach/workouts', workout(1, [bench('8', 0)]));
 
+    // Le même exercice deux fois : chacun garde ses charges
+    const twice = (version) => ({ ...workout(version, [bench('5', 0), bench('10', 0)]), ref: 'seance-de-test-2' });
+    const double = await ok(athlete, 'POST', '/coach/workouts', twice(1));
+    for (const [i, weight] of [140, 90].entries()) await db.run('UPDATE sets SET target_weight = ? WHERE exercise_id = ?', weight, double.exercises[i].id);
+    const kept = await ok(athlete, 'POST', '/coach/workouts', twice(Math.floor(Date.now() / 1000)));
+    assert.deepEqual(kept.exercises.map((ex) => ex.sets.map((s) => s.target_weight)), [[140, 140], [90, 90]]);
+
+    // Une mise à jour interrompue ne laisse rien à moitié, et peut être refaite
+    await db.run("CREATE TRIGGER panne BEFORE INSERT ON exercises FOR EACH ROW BEGIN IF NEW.name = 'Panne' THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+      const broken = [bench('5', 0), { name: 'Panne', sets: [{ target_reps: '5' }] }];
+      await refused(500, athlete, 'POST', '/coach/workouts', { ...workout(2000000000, broken), ref: 'seance-de-test-2' });
+      await refused(500, athlete, 'POST', '/coach/workouts', { ...workout(1, broken), ref: 'seance-de-test-3' });
+    } finally {
+      await db.run('DROP TRIGGER panne');
+    }
+    assert.deepEqual(await ok(athlete, 'GET', `/sessions/${kept.id}`), kept);
+    assert.equal((await ok(athlete, 'GET', '/sessions')).length, 2);
+    const both = await Promise.all([1, 2].map(() => call(athlete, 'POST', '/coach/workouts', { ...twice(1), ref: 'seance-de-test-4' })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 409], 'deux appuis rapides');
+
     await ok(athlete, 'POST', `/sessions/${program.id}/complete`, { date: '2026-03-05' });
     const done = (await ok(athlete, 'GET', '/sessions')).find((s) => !Number(s.is_template));
     assert.equal(done.coach_link_id, link, 'de quoi proposer l’envoi du résultat');
