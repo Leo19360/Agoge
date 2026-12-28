@@ -234,6 +234,8 @@ const TABLES = [
     rest_seconds INT DEFAULT 90,
     sort_order INT DEFAULT 0,
     done TINYINT(1) DEFAULT 0,
+    cardio_seconds INT NULL,
+    done_seconds INT NOT NULL DEFAULT 0,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -669,7 +671,10 @@ async function migrateV3() {
     ['body_measurements', "neck DOUBLE NULL AFTER shoulders"],
     ['sessions', "coach_link_id INT NULL"],
     ['sessions', "coach_ref VARCHAR(40) NULL"],
-    ['sessions', "coach_version INT NULL"]
+    ['sessions', "coach_version INT NULL"],
+    // Cardio : durée prévue (vide pour un exercice en séries) et durée faite
+    ['exercises', "cardio_seconds INT NULL"],
+    ['exercises', "done_seconds INT NOT NULL DEFAULT 0"]
   ];
   for (const [table, def] of cols) {
     await addColumnIfMissing(table, def);

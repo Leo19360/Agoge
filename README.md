@@ -74,6 +74,10 @@ Ce que ce chiffrement ne cache pas :
 
 Les notifications disent « Nouveau message », rien de plus. `CHAT_MAX_MB` limite la place prise par toutes les discussions.
 
+## Cardio
+
+Un programme peut contenir du cardio (course, marche, vélo ou autre) : une durée à la place des séries, avec son minuteur. Le minuteur se règle au départ, se met en pause et s'allonge ; la durée vraiment faite est notée dans l'historique. Il est gardé dans l'appareil et reprend au bon endroit si la page se ferme, mais un téléphone verrouillé ne sonne pas à la fin.
+
 ## Importer ses séances
 
 Sur la page Séances, « Importer » lit un programme copié depuis des notes, un message ou un tableau, par exemple `Développé couché 4x10 80kg repos 2min`. Un aperçu montre ce qui a été compris et ce qui n'est pas repris, puis chaque jour devient un programme. La lecture se fait dans l'appareil (`public/js/components/programParser.js`) : le texte n'est envoyé nulle part, seuls les programmes créés le sont. Si une écriture est mal lue, ajoute-la à `tests/program-parser.test.js`.

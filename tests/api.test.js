@@ -235,6 +235,35 @@ test('API', async (t) => {
     token = mine;
   });
 
+  await t.test('cardio : une durée à la place des séries, gardée dans l’historique', async () => {
+    const program = (await call('POST', '/sessions', {
+      name: 'Jambes et course', exercises: [
+        { name: 'Squat', sets: [{ target_reps: '8', target_weight: 60 }] },
+        { name: 'Course', muscle_group: 'Cardio', cardio_seconds: 1800, sets: [] }
+      ]
+    })).body;
+    const run = program.exercises[1];
+    assert.deepEqual([run.cardio_seconds, run.done_seconds, run.sets], [1800, 0, []]);
+    const listed = (await call('GET', '/sessions')).body.find((s) => s.id === program.id);
+    assert.deepEqual([listed.nb_exercises, listed.nb_cardio, listed.nb_sets, listed.cardio_seconds], [2, 1, 1, 1800]);
+
+    await call('PUT', `/sessions/exercises/${run.id}`, { done: true, done_seconds: 1500 });
+    await call('PUT', `/sessions/exercises/${program.exercises[0].id}`, { done_seconds: 1500 });
+    const saved = (await call('POST', `/sessions/${program.id}/complete`, { date })).body;
+    assert.deepEqual(saved.exercises.map((e) => [e.done, e.cardio_seconds, e.done_seconds]), [[0, null, 0], [1, 1800, 1500]]);
+    const again = (await call('GET', `/sessions/${program.id}`)).body.exercises[1];
+    assert.deepEqual([again.done, again.cardio_seconds, again.done_seconds], [0, 1800, 0], 'le programme repart à zéro');
+    assert.ok(!(await call('GET', '/sessions/progress')).body.some((p) => p.name === 'Course'));
+
+    const csv = await (await fetch(`${base}/export/seances`, { headers: { authorization: `Bearer ${token}` } })).text();
+    assert.match(csv, /;Course;Cardio;;;;25\r\n/);
+    for (const cardio_seconds of [30, 40000, 'x']) {
+      assert.equal((await call('POST', '/sessions', { name: 'x', exercises: [{ name: 'e', cardio_seconds }] })).status, 400);
+    }
+    await call('DELETE', `/sessions/${program.id}`);
+    await call('DELETE', `/sessions/${saved.id}`);
+  });
+
   await t.test('mensurations partielles acceptées', async () => {
     const { status, body } = await call('POST', '/body/measurements', { date, arms: 36.5 });
     assert.ok(status < 300, JSON.stringify(body));

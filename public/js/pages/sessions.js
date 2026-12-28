@@ -18,7 +18,25 @@ const SessionsPage = (() => {
   let imported = [];    // programmes lus dans ce texte, pas encore créés
 
   const percent = (done, total) => (total ? Math.round((done / total) * 100) : 0);
-  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const pad = (n) => String(n).padStart(2, '0');
+  const clock = (seconds) => (seconds < 3600 ? `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`
+    : `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`);
+  // "45 s", "30 min", "1 h 15"
+  function duration(seconds) {
+    if (seconds < 60) return `${seconds} s`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `${minutes} min`;
+    return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${pad(minutes % 60)}` : ''}`;
+  }
+
+  // "4 exercices, 14 séries, 30 min de cardio"
+  function summary(program) {
+    const count = (n, word) => n > 0 && `${n} ${word}${n > 1 ? 's' : ''}`;
+    return [
+      count(program.nb_exercises - (program.nb_cardio || 0), 'exercice'), count(program.nb_sets, 'série'),
+      program.cardio_seconds > 0 && `${duration(program.cardio_seconds)} de cardio`
+    ].filter(Boolean).join(', ') || 'Aucun exercice';
+  }
 
   const coachBadge = (s) => (s.coach_link_id ? html`<span class="badge">Coach</span>` : '');
 
@@ -41,7 +59,7 @@ const SessionsPage = (() => {
             <li class="program">
               <a href="#/seances/${p.id}">
                 <h2>${p.name}</h2>
-                <p>${p.nb_exercises} exercices, ${p.nb_sets} séries ${coachBadge(p)}</p>
+                <p>${summary(p)} ${coachBadge(p)}</p>
                 ${p.done_exercises ? html`<div class="bar"><i style="width:${percent(p.done_exercises, p.nb_exercises)}%"></i></div>
                   <p class="accent">En cours, ${p.done_exercises} sur ${p.nb_exercises}</p>` : ''}
               </a>
@@ -87,12 +105,15 @@ const SessionsPage = (() => {
   }
 
   function byMuscle(exercises) {
-    const groups = new Map();
+    const groups = [];
     for (const ex of exercises) {
-      const key = ex.muscle_group || 'Autres';
-      groups.set(key, [...(groups.get(key) || []), ex]);
+      const title = ex.cardio_seconds ? 'Cardio' : ex.muscle_group || 'Autres';
+      // Le cardio garde sa place : celui de l'échauffement ne rejoint pas celui de la fin
+      const group = ex.cardio_seconds ? groups.slice(-1).find((g) => g[0] === title) : groups.find((g) => g[0] === title);
+      if (group) group[1].push(ex);
+      else groups.push([title, [ex]]);
     }
-    return [...groups];
+    return groups;
   }
 
   // "8-10 reps", mais "max" ou "10 par jambe"
@@ -222,7 +243,35 @@ const SessionsPage = (() => {
     return true;
   }
 
+  const tickHtml = (ex, done, readOnly) => (readOnly
+    ? html`<span class="tick ${done ? 'is-on' : ''}" role="img" aria-label="${done ? 'Fait' : 'Non fait'}">${done ? icon('check') : ''}</span>`
+    : html`<button type="button" class="tick ${done ? 'is-on' : ''}" role="checkbox" aria-checked="${done ? 'true' : 'false'}" aria-label="${ex.name} terminé" data-act="exercise:toggle" data-id="${ex.id}">${done ? icon('check') : ''}</button>`);
+
+  function cardioHtml(ex, readOnly) {
+    const done = Number(ex.done) === 1;
+    const running = cardio && cardio.id === ex.id;
+    return html`
+      <li class="exercise ${done && !readOnly ? 'is-done' : ''}">
+        <div class="exercise-head">
+          <div>
+            <h3>${ex.name}</h3>
+            <p class="muted">${duration(ex.cardio_seconds)}${ex.done_seconds > 0 ? html` <span class="max">Fait <b>${duration(ex.done_seconds)}</b></span>` : ''}</p>
+          </div>
+          ${tickHtml(ex, done, readOnly)}
+        </div>
+        ${readOnly ? '' : html`
+          <div class="exercise-actions">
+            ${done ? html`<button type="button" class="btn btn-small" data-act="cardio:set" data-id="${ex.id}">${icon('edit')} Corriger la durée</button>`
+              : running ? html`<p class="accent">Minuteur en cours</p>`
+                : html`
+                  <button type="button" class="btn btn-small btn-primary" data-act="cardio:start" data-id="${ex.id}">${icon('play')} Démarrer ${duration(ex.cardio_seconds)}</button>
+                  <button type="button" class="btn btn-small" data-act="cardio:set" data-id="${ex.id}">${icon('stopwatch')} Régler</button>`}
+          </div>`}
+      </li>`;
+  }
+
   function exerciseHtml(ex, readOnly) {
+    if (ex.cardio_seconds) return cardioHtml(ex, readOnly);
     const done = Number(ex.done) === 1;
     const max = Math.max(0, ...ex.sets.map((s) => Number(s.weight) || 0));
     return html`
@@ -232,9 +281,7 @@ const SessionsPage = (() => {
             <h3>${ex.name}</h3>
             <p class="muted">${targetText(ex.sets)}${max > 0 ? html` <span class="max">Max <b>${num(max, 2)} kg</b></span>` : ''}</p>
           </div>
-          ${readOnly
-            ? html`<span class="tick ${done ? 'is-on' : ''}" role="img" aria-label="${done ? 'Fait' : 'Non fait'}">${done ? icon('check') : ''}</span>`
-            : html`<button type="button" class="tick ${done ? 'is-on' : ''}" role="checkbox" aria-checked="${done ? 'true' : 'false'}" aria-label="${ex.name} terminé" data-act="exercise:toggle" data-id="${ex.id}">${done ? icon('check') : ''}</button>`}
+          ${tickHtml(ex, done, readOnly)}
         </div>
         ${readOnly ? '' : lastTimeHtml(ex)}
         <div class="sets">
@@ -364,6 +411,141 @@ const SessionsPage = (() => {
     if (rest) clearInterval(rest.timer);
     rest = null;
     document.getElementById('rest-timer').hidden = true;
+    if (cardio) showCardio(); // il continuait derrière le repos
+  }
+
+  // ---------- CARDIO ----------
+  // Une course dure longtemps : le minuteur est gardé dans l'appareil et reprend si le téléphone ferme la page.
+  const CARDIO_KEY = 'agoge_cardio';
+  const CARDIO_MINUTES = [15, 30, 45, 60];
+  const CARDIO_TYPES = ['Course', 'Marche', 'Vélo', 'Rameur', 'Elliptique'];
+  let cardio = null; // { id, sessionId, name, total, end } en secondes et ms ; `left` (ms) quand il est en pause
+  let cardioTick = null;
+  let screenLock = null;
+
+  const cardioLeft = () => cardio.left ?? Math.max(0, cardio.end - Date.now());
+  // Remet la séance à jour, seulement si c'est elle qui est affichée
+  function redrawSession(id) {
+    if (location.hash !== `#/seances/${id}`) return;
+    if (session && session.id === id) redraw();
+    else App.refresh();
+  }
+
+  // L'écran reste allumé pendant le cardio, si l'appareil le permet
+  async function holdScreen() {
+    if (!cardio || cardio.left != null || document.hidden || !navigator.wakeLock || (screenLock && !screenLock.released)) return;
+    screenLock = await navigator.wakeLock.request('screen').catch(() => null);
+    if (!cardio || cardio.left != null) releaseScreen();
+  }
+  function releaseScreen() {
+    if (screenLock) screenLock.release().catch(() => {});
+    screenLock = null;
+  }
+
+  function drawCardio() {
+    const left = cardioLeft();
+    if (left <= 0) return endCardio().catch((e) => toast(e.message, 'error'));
+    if (rest) return null;
+    const el = document.getElementById('rest-timer');
+    el.querySelector('strong').textContent = clock(Math.ceil(left / 1000));
+    el.querySelector('i').style.width = `${(left / 1000 / cardio.total) * 100}%`;
+    return null;
+  }
+
+  function showCardio() {
+    localStorage.setItem(CARDIO_KEY, JSON.stringify(cardio));
+    clearInterval(cardioTick);
+    const paused = cardio.left != null;
+    if (paused) releaseScreen();
+    else { holdScreen(); cardioTick = setInterval(drawCardio, 250); }
+    if (!rest) {
+      const el = document.getElementById('rest-timer');
+      UI.setHtml(el, html`
+        <div class="bar"><i></i></div>
+        <div class="rest-text"><span>${cardio.name}${paused ? ', en pause' : ''}</span><strong></strong></div>
+        <button type="button" class="btn btn-small" data-act="cardio:add">+ 5 min</button>
+        <button type="button" class="icon-btn" data-act="cardio:pause" aria-label="${paused ? 'Reprendre' : 'Mettre en pause'}">${icon(paused ? 'play' : 'pause')}</button>
+        <button type="button" class="icon-btn" data-act="cardio:end" aria-label="Terminer le cardio">${icon('check')}</button>`);
+      el.hidden = false;
+    }
+    drawCardio();
+  }
+
+  function startCardio(ex, seconds) {
+    if (cardio) throw new Error(`Termine d'abord : ${cardio.name}`);
+    cardio = { id: ex.id, sessionId: session.id, name: ex.name, total: seconds, end: Date.now() + seconds * 1000 };
+    showCardio();
+    redraw();
+  }
+
+  function dropCardio() {
+    cardio = null;
+    clearInterval(cardioTick);
+    releaseScreen();
+    localStorage.removeItem(CARDIO_KEY);
+    if (!rest) document.getElementById('rest-timer').hidden = true;
+  }
+
+  async function saveCardio(id, seconds) {
+    const values = { done: seconds > 0, done_seconds: Math.min(seconds, 36000) };
+    await API.sessions.updateExercise(id, values);
+    const ex = session && findExercise(id);
+    if (ex) Object.assign(ex, values, { done: values.done ? 1 : 0 });
+  }
+
+  // Au bout du temps, ou avant : c'est la durée vraiment faite qui est notée
+  async function endCardio() {
+    const { id, sessionId, name, total } = cardio;
+    const left = cardioLeft();
+    const seconds = Math.round(total - left / 1000);
+    dropCardio();
+    if (seconds >= 30) await saveCardio(id, seconds).finally(() => redrawSession(sessionId));
+    else redrawSession(sessionId);
+    if (!left && navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]);
+    toast(seconds >= 30 ? `${name} : ${duration(seconds)}, bien joué !` : 'Cardio annulé');
+  }
+
+  function resumeCardio() {
+    if (cardio) return;
+    try { cardio = JSON.parse(localStorage.getItem(CARDIO_KEY)); } catch { cardio = null; }
+    if (!cardio) return;
+    // Oublié depuis des heures : il ne correspond plus à la séance du jour
+    if (cardio.left == null && Date.now() - cardio.end > 6 * 3600 * 1000) dropCardio();
+    else showCardio();
+  }
+
+  function stopTimers() {
+    dropCardio();
+    stopRest();
+  }
+
+  document.addEventListener('visibilitychange', () => holdScreen());
+
+  // Un champ et ses valeurs courantes, à toucher plutôt qu'à écrire
+  const pickField = (label, input, value, options) => html`
+    <div class="picks">
+      <label class="field">${label}${input}</label>
+      <div class="chips">${options.map(([pick, text]) => html`<button type="button" class="chip" data-act="pick:choose" data-value="${pick}" aria-pressed="${String(pick) === String(value) ? 'true' : 'false'}">${text}</button>`)}</div>
+    </div>`;
+  const minutesField = (label, seconds) => pickField(label,
+    html`<input type="number" name="minutes" data-field="minutes" data-input="pick:refresh" min="1" max="600" step="1" inputmode="numeric" required value="${Math.max(1, Math.round(seconds / 60))}">`,
+    Math.round(seconds / 60), CARDIO_MINUTES.map((m) => [m, duration(m * 60)]));
+
+  function setCardio(ex) {
+    const done = Number(ex.done) === 1;
+    UI.modal(ex.name, html`
+      <form class="stack" data-submit="${done ? 'cardio:save' : 'cardio:launch'}">
+        <input type="hidden" name="id" value="${ex.id}">
+        ${minutesField(done ? 'Durée faite (min)' : 'Durée (min)', ex.done_seconds || ex.cardio_seconds)}
+        <button type="submit" class="btn btn-primary btn-block">${done ? 'Enregistrer la durée' : 'Lancer le minuteur'}</button>
+        ${done ? '' : html`<button type="button" class="btn btn-block" data-act="cardio:already">C'est déjà fait, noter cette durée</button>`}
+      </form>`);
+  }
+
+  async function noteCardio({ id, minutes }) {
+    await saveCardio(id, Math.round(parse(minutes) * 60));
+    UI.closeAllModals();
+    redraw();
   }
 
   // ---------- CRÉATION ET MODIFICATION ----------
@@ -392,6 +574,18 @@ const SessionsPage = (() => {
       <button type="button" class="btn btn-small" data-act="builder:add-set">${icon('plus')} Série</button>
     </fieldset>`;
 
+  const cardioForm = (ex = {}) => html`
+    <fieldset class="builder" data-kind="cardio">
+      <div class="builder-head">
+        <h3>${icon('running')} Cardio</h3>
+        <button type="button" class="icon-btn" data-act="builder:drop" aria-label="Retirer le cardio">${icon('trash')}</button>
+      </div>
+      ${pickField('Activité', html`<input type="text" data-field="name" data-input="pick:refresh" maxlength="255" placeholder="Course, marche, natation…" value="${ex.name}">`, ex.name, CARDIO_TYPES.map((t) => [t, t]))}
+      ${minutesField('Durée (min)', ex.cardio_seconds || 1800)}
+    </fieldset>`;
+
+  const builderForm = (ex) => (ex.cardio_seconds ? cardioForm(ex) : exerciseForm(ex));
+
   async function editProgram(id) {
     const [program, exercises] = await Promise.all([
       id ? API.sessions.get(id) : null,
@@ -403,6 +597,7 @@ const SessionsPage = (() => {
       title: program ? 'Modifier le programme' : 'Nouveau programme', action: program ? 'Enregistrer' : 'Créer le programme', program,
       save: async (payload) => {
         const result = editingId ? await API.sessions.update(editingId, payload) : await API.sessions.create(payload);
+        if (cardio && cardio.sessionId === editingId) dropCardio(); // la séance repart à zéro
         UI.closeAllModals();
         toast(editingId ? 'Programme enregistré' : 'Programme créé');
         return editingId ? App.refresh() : App.navigate(`seances/${result.id}`);
@@ -421,8 +616,9 @@ const SessionsPage = (() => {
     UI.modal(title, html`
       <form class="stack" data-submit="program:save">
         <label class="field">Nom du programme<input type="text" name="name" required maxlength="255" placeholder="Pecs et épaules" value="${program && program.name}"></label>
-        <div class="builders">${(program && program.exercises.length ? program.exercises : [{}]).map(exerciseForm)}</div>
+        <div class="builders">${(program && program.exercises.length ? program.exercises : [{}]).map(builderForm)}</div>
         <button type="button" class="btn btn-block" data-act="builder:add">${icon('plus')} Ajouter un exercice</button>
+        <button type="button" class="btn btn-block" data-act="builder:add-cardio">${icon('running')} Ajouter du cardio</button>
         <button type="submit" class="btn btn-primary btn-block">${action}</button>
         <datalist id="exercise-library">${library.map((ex) => html`<option value="${ex.name}">${ex.muscle_group}</option>`)}</datalist>
       </form>`, { wide: true });
@@ -457,6 +653,9 @@ Presse : 3 séries de 12`;
     }).join(', puis ');
   }
 
+  // Un exercice en une ligne : ses séries, ou sa durée si c'est du cardio
+  const describe = (ex) => (ex.cardio_seconds ? duration(ex.cardio_seconds) : describeSets(ex.sets));
+
   const importPreview = (ignored) => html`
     ${imported.map((program) => html`
       <section>
@@ -465,8 +664,8 @@ Presse : 3 séries de 12`;
           ${program.exercises.map((ex) => html`
             <li class="import-row">
               <span class="row-title">${ex.name}</span>
-              <span>${describeSets(ex.sets)}</span>
-              <span class="muted">${ex.muscle_group || 'Muscle non reconnu'}, repos ${clock(ex.rest_seconds)}</span>
+              <span>${describe(ex)}</span>
+              <span class="muted">${ex.cardio_seconds ? 'Cardio, avec minuteur' : `${ex.muscle_group || 'Muscle non reconnu'}, repos ${clock(ex.rest_seconds)}`}</span>
             </li>`)}
         </ul>
       </section>`)}
@@ -516,12 +715,15 @@ Presse : 3 séries de 12`;
   function readExercises(form) {
     return [...form.querySelectorAll('.builder')].map((box) => {
       const value = (name) => box.querySelector(`[data-field="${name}"]`).value.trim();
+      if (box.dataset.kind === 'cardio') {
+        return { name: value('name') || 'Cardio', muscle_group: 'Cardio', cardio_seconds: Math.round(parse(value('minutes')) * 60), sets: [] };
+      }
       const sets = [...box.querySelectorAll('.set-row')].map((row) => ({
         target_reps: row.querySelector('[data-field="reps"]').value.trim() || null,
         target_weight: parse(row.querySelector('[data-field="weight"]').value) || 0
       }));
       return { name: value('name'), muscle_group: value('muscle'), rest_seconds: parse(value('rest')) || 90, nb_sets: sets.length, sets };
-    }).filter((ex) => ex.name && ex.sets.length);
+    }).filter((ex) => ex.name && (ex.cardio_seconds || ex.sets.length));
   }
 
   on({
@@ -551,18 +753,19 @@ Presse : 3 séries de 12`;
     'program:edit': ({ id }) => editProgram(id),
     'program:save': async (data, form) => {
       const exercises = readExercises(form);
-      if (!exercises.length) return toast('Ajoute au moins un exercice avec une série', 'error');
+      if (!exercises.length) return toast('Ajoute au moins un exercice avec une série, ou du cardio', 'error');
       return onSave({ name: data.name, exercises });
     },
     'program:reset': async () => {
       if (!(await UI.confirm('Remettre à zéro ?', 'Les séries et exercices cochés de la séance en cours seront effacés.', 'Remettre à zéro'))) return;
       await API.sessions.reset(session.id);
-      stopRest();
+      stopTimers();
       return App.refresh();
     },
     'program:complete': async () => {
-      const left = session.exercises.filter((e) => !Number(e.done)).length;
+      const left = session.exercises.filter((e) => !Number(e.done) && !(cardio && cardio.id === e.id)).length;
       if (left && !(await UI.confirm('Terminer la séance ?', `Il reste ${left} exercice${left > 1 ? 's' : ''} non coché${left > 1 ? 's' : ''}.`, 'Terminer', false))) return;
+      if (cardio && cardio.sessionId === session.id) await endCardio();
       const result = await API.sessions.complete(session.id, UI.today());
       stopRest();
       toast('Séance enregistrée, bien joué !');
@@ -577,6 +780,8 @@ Presse : 3 séries de 12`;
 
     'exercise:toggle': ({ id }) => {
       const ex = findExercise(id);
+      if (cardio && cardio.id === ex.id) return endCardio();
+      if (ex.cardio_seconds) return saveCardio(ex.id, Number(ex.done) ? 0 : ex.cardio_seconds).then(redraw);
       return setExerciseDone(ex, !Number(ex.done));
     },
     'exercise:weight': ({ id }) => {
@@ -638,7 +843,38 @@ Presse : 3 séries de 12`;
     'rest:add': () => { if (rest) { rest.end += 15000; rest.total += 15; drawRest(); } },
     'rest:stop': () => stopRest(),
 
+    'cardio:start': ({ id }) => { const ex = findExercise(id); startCardio(ex, ex.cardio_seconds); },
+    'cardio:set': ({ id }) => setCardio(findExercise(id)),
+    'cardio:launch': ({ id, minutes }) => {
+      startCardio(findExercise(id), Math.round(parse(minutes) * 60));
+      UI.closeAllModals();
+    },
+    'cardio:save': (data) => noteCardio(data),
+    'cardio:already': (args, el) => (el.form.reportValidity() ? noteCardio(Object.fromEntries(new FormData(el.form))) : null),
+    'cardio:add': () => {
+      if (cardio.left != null) cardio.left += 300000;
+      else cardio.end += 300000;
+      cardio.total += 300;
+      showCardio();
+    },
+    'cardio:pause': () => {
+      if (cardio.left != null) cardio = { ...cardio, end: Date.now() + cardio.left, left: null };
+      else cardio.left = cardioLeft();
+      showCardio();
+    },
+    'cardio:end': () => endCardio(),
+
+    'pick:choose': (args, el) => {
+      const input = el.closest('.picks').querySelector('input');
+      input.value = args.value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    'pick:refresh': (args, el) => el.closest('.picks').querySelectorAll('.chip').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.value === el.value.trim()));
+    }),
+
     'builder:add': (args, el) => append(el.closest('form').querySelector('.builders'), exerciseForm()).querySelector('input').focus(),
+    'builder:add-cardio': (args, el) => append(el.closest('form').querySelector('.builders'), cardioForm()).scrollIntoView({ block: 'nearest' }),
     'builder:drop': (args, el) => el.closest('.builder').remove(),
     'builder:add-set': (args, el) => {
       const list = el.closest('.builder').querySelector('.set-rows');
@@ -661,7 +897,7 @@ Presse : 3 séries de 12`;
   // Le compte suivant sur cet appareil ne doit rien retrouver du précédent
   window.addEventListener('agoge:logout', () => { notes = ''; imported = []; library = null; session = null; progress = []; });
 
-  return { render, open, renderProgress, stopRest, compose, describeSets };
+  return { render, open, renderProgress, stopTimers, resumeCardio, compose, describe, duration, summary };
 })();
 
 window.SessionsPage = SessionsPage;

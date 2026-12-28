@@ -63,7 +63,7 @@ const HomePage = (() => {
       <section class="hero">
         <p>${started ? 'Séance en cours' : 'Prochaine séance'}</p>
         <h2>${program.name}</h2>
-        <p class="hero-meta">${started ? `${program.done_exercises} sur ${program.nb_exercises} exercices faits` : `${program.nb_exercises} exercices, ${program.nb_sets} séries`}</p>
+        <p class="hero-meta">${started ? `${program.done_exercises} sur ${program.nb_exercises} exercices faits` : SessionsPage.summary(program)}</p>
         <a class="btn btn-primary" href="#/seances/${program.id}">${icon('play')} ${started ? 'Reprendre' : 'Démarrer'}</a>
         ${last ? html`<p class="hero-last">Dernière séance : ${last.name}, ${UI.relativeDay(last.date).toLowerCase()}</p>` : ''}
       </section>`;
