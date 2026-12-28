@@ -28,12 +28,12 @@ const TABLES = {
   },
   async seances(userId) {
     const rows = await db.all(`
-      SELECT s.date, s.name AS session, e.name, e.muscle_group, st.set_number, st.reps, st.weight
-      FROM sessions s JOIN exercises e ON e.session_id = s.id JOIN sets st ON st.exercise_id = e.id
-      WHERE s.user_id = ? AND s.is_template = 0 AND st.reps > 0
+      SELECT s.date, s.name AS session, e.name, e.muscle_group, st.set_number, st.reps, st.weight, e.done_seconds
+      FROM sessions s JOIN exercises e ON e.session_id = s.id LEFT JOIN sets st ON st.exercise_id = e.id
+      WHERE s.user_id = ? AND s.is_template = 0 AND (st.reps > 0 OR e.done_seconds > 0)
       ORDER BY s.date, s.id, e.sort_order, e.id, st.set_number`, userId);
-    return toCsv(['Date', 'Séance', 'Exercice', 'Muscle', 'Série', 'Répétitions', 'Charge (kg)'],
-      rows.map((r) => [r.date, r.session, r.name, r.muscle_group, r.set_number, r.reps, r.weight]));
+    return toCsv(['Date', 'Séance', 'Exercice', 'Muscle', 'Série', 'Répétitions', 'Charge (kg)', 'Durée (min)'],
+      rows.map((r) => [r.date, r.session, r.name, r.muscle_group, r.set_number, r.reps, r.weight, r.done_seconds ? r.done_seconds / 60 : null]));
   },
   async poids(userId) {
     const rows = await db.all('SELECT date, weight FROM weight_entries WHERE user_id = ? ORDER BY date, id', userId);

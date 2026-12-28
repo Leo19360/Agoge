@@ -32,6 +32,8 @@ const ProgramParser = (() => {
     [/\b(squat|presse|leg press|leg ext|fentes?|lunge|hack|bulgare|step up|sissy|front squat|chaise)/, 'Quadriceps'],
     [/\b(velo|rameur|tapis|course( a pied)?$|corde a sauter|elliptique|cardio|burpees?|marche|running|run|thruster|clean|snatch|arrache|epaule jete|kettlebell|swing|press)/, null]
   ];
+  // Se fait à la durée : « Course 30 min », « Vélo 1h15 »
+  const CARDIO = /\b(velo|rameur|tapis|course|courir|footing|jogging|corde a sauter|elliptique|cardio|marche|marcher|running|run|natation|nage|escaliers?|stairmaster|hiit|bike|treadmill|walk)\b/;
   const known = (name) => EXERCISES.find(([pattern]) => pattern.test(plain(name)));
 
   const ABBREVIATIONS = [
@@ -118,9 +120,22 @@ const ProgramParser = (() => {
     return text.trim();
   }
 
+  // Une heure ne se lit ainsi que pour le cardio : « Lundi 18h » est un horaire
+  const hoursToMinutes = (text) => (CARDIO.test(plain(text))
+    ? text.replace(/(?<![\d,.])(\d)\s*h(?:eures?)?\s*([0-5]\d)?(?![\p{L}\d])/giu, (match, hours, minutes) => `${hours * 60 + Number(minutes || 0)} min`)
+    : text);
+
+  // Une seule durée, en minutes : un minuteur de cardio. « Rameur 5x500 m » ou « 8x30 s » restent des séries.
+  function cardioSeconds(name, sets) {
+    if (sets.length !== 1 || sets[0].target_weight || !CARDIO.test(plain(name))) return null;
+    if (!/^(\d+-)?\d+ min( \d\d( s)?)?$/.test(sets[0].target_reps || '')) return null;
+    const seconds = toSeconds(sets[0].target_reps);
+    return seconds >= 60 && seconds <= 36000 ? seconds : null;
+  }
+
   // Groupes de séries, charges et repos trouvés dans la ligne, puis le nom qui reste
   function parseLine(line) {
-    let text = normalize(line);
+    let text = hoursToMinutes(normalize(line));
     const groups = [];
     const weights = [];
     const ignored = [];
@@ -453,7 +468,10 @@ const ProgramParser = (() => {
       exercises: s.exercises.slice(0, MAX_EXERCISES).map((ex) => {
         const sets = ex.groups.length ? ex.groups : [{ count: 3, reps: [], weight: null }];
         if (ex.weights.length) sets.filter((g) => g.weight === null).forEach((g) => { g.weight = ex.weights; });
-        return { name: ex.name, muscle_group: ex.muscle_group, rest_seconds: Math.min(ex.rest_seconds || s.rest || ex.defaultRest || 90, 900), sets: toSets(sets, ex.lastDrop) };
+        const list = toSets(sets, ex.lastDrop);
+        const cardio = cardioSeconds(ex.name, list);
+        if (cardio) return { name: ex.name, muscle_group: 'Cardio', cardio_seconds: cardio, sets: [] };
+        return { name: ex.name, muscle_group: ex.muscle_group, rest_seconds: Math.min(ex.rest_seconds || s.rest || ex.defaultRest || 90, 900), sets: list };
       })
     }));
     for (const s of sessions) ignored.push(...s.exercises.slice(MAX_EXERCISES).map((ex) => ex.name));

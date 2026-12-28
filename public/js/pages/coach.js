@@ -141,7 +141,7 @@ const CoachPage = (() => {
       ${sessions.length ? html`<ul class="rows">${sessions.map((s) => html`
         <li><a class="row" href="#/seances/${s.id}">
           <span class="thumb">${icon('dumbbell')}</span>
-          <span class="row-main"><span class="row-title">${s.name}</span><span class="row-sub">${s.done_exercises ? `En cours, ${s.done_exercises} sur ${s.nb_exercises}` : `${plural(s.nb_exercises, 'exercice')}, ${plural(s.nb_sets, 'série')}`}</span></span>
+          <span class="row-main"><span class="row-title">${s.name}</span><span class="row-sub">${s.done_exercises ? `En cours, ${s.done_exercises} sur ${s.nb_exercises}` : SessionsPage.summary(s)}</span></span>
           ${icon('arrowRight')}</a></li>`)}</ul>`
         : html`<p class="muted">Quand ton coach t'envoie une séance, touche « Ajouter » dans la discussion. Tu la retrouveras ici et dans Séances.</p>`}
     </section>`;
@@ -520,7 +520,7 @@ const CoachPage = (() => {
       else if (added.coach_version < content.version) action = html`<button type="button" class="btn btn-small btn-primary" data-act="chat:add-workout" data-id="${message.id}">Mettre à jour</button>`;
       else action = html`<a class="btn btn-small" href="#/seances/${added.id}">${icon('check')} Ajoutée, ouvrir</a>`;
       return html`${title('dumbbell', content.name)}
-        <ul class="bubble-rows">${content.exercises.map((ex) => html`<li><span>${ex.name}</span><span>${SessionsPage.describeSets(ex.sets)}</span></li>`)}</ul>${action}`;
+        <ul class="bubble-rows">${content.exercises.map((ex) => html`<li><span>${ex.name}</span><span>${SessionsPage.describe(ex)}</span></li>`)}</ul>${action}`;
     },
 
     diet({ training, rest, note }, message, latest, lastDiet) {
@@ -544,6 +544,7 @@ const CoachPage = (() => {
 
     result: ({ name, date, exercises }) => html`${title('dumbbell', `${name}, ${shortDate(date)}`)}
       <ul class="bubble-rows">${exercises.map((ex) => {
+        if (ex.cardio_seconds) return html`<li><span>${ex.name}</span><span>${ex.done_seconds > 0 ? SessionsPage.duration(ex.done_seconds) : 'Non fait'}</span></li>`;
         const done = ex.sets.filter(([reps]) => reps > 0);
         return html`<li><span>${ex.name}</span><span>${done.length ? done.map(([reps, weight]) => `${num(reps)}${weight > 0 ? ` × ${num(weight, 2)} kg` : ' reps'}`).join(', ') : 'Non fait'}</span></li>`;
       })}</ul>`,
@@ -641,7 +642,9 @@ const CoachPage = (() => {
 
   const resultOf = (session) => ({
     kind: 'result', name: session.name, date: session.date,
-    exercises: session.exercises.map((ex) => ({ name: ex.name, sets: ex.sets.map((s) => [s.reps || 0, s.weight || 0]) }))
+    exercises: session.exercises.map((ex) => ({ name: ex.name, sets: ex.sets.map((s) => [s.reps || 0, s.weight || 0]),
+      ...(ex.cardio_seconds ? { cardio_seconds: ex.cardio_seconds, done_seconds: ex.done_seconds } : {})
+    }))
   });
 
   async function sendResult(id, button) {
@@ -708,7 +711,7 @@ const CoachPage = (() => {
       <button type="button" class="btn btn-primary btn-block" data-act="chat:new-workout">${icon('plus')} Nouvelle séance</button>
       <h3>Partir d'un de mes programmes</h3>
       <ul class="rows">${programs.map((p) => html`<li><button type="button" class="row" data-act="chat:from-program" data-id="${p.id}">
-        <span class="row-main"><span class="row-title">${p.name}</span><span class="row-sub">${plural(p.nb_exercises, 'exercice')}</span></span>${icon('arrowRight')}</button></li>`)}</ul>`);
+        <span class="row-main"><span class="row-title">${p.name}</span><span class="row-sub">${SessionsPage.summary(p)}</span></span>${icon('arrowRight')}</button></li>`)}</ul>`);
   }
 
   function composeDiet() {

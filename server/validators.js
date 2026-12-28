@@ -26,6 +26,7 @@ const exerciseList = [
   body('exercises.*.muscle_group').optional(optional).isString().isLength({ max: 100 }),
   body('exercises.*.rest_seconds').optional(optional).isFloat({ min: 0, max: 3600 }),
   body('exercises.*.nb_sets').optional(optional).isInt({ min: 0, max: MAX_SETS }),
+  body('exercises.*.cardio_seconds').optional(optional).isInt({ min: 60, max: 36000 }).toInt(),
   body('exercises.*.sets').optional(optional).isArray({ max: MAX_SETS }),
   body('exercises.*.sets.*').isObject(),
   body('exercises.*.sets.*.target_reps').optional(optional).isLength({ max: 20 }).not().isArray().not().isObject(),
@@ -59,7 +60,7 @@ const sessionUpdate = [
   ...exerciseList
 ];
 
-const exerciseUpdate = [ param('exId').isInt({ min: 1 }).toInt(), body('done').optional().isBoolean(), body('default_weight').optional().isFloat({ min: 0, max: 10000 }) ];
+const exerciseUpdate = [ param('exId').isInt({ min: 1 }).toInt(), body('done').optional().isBoolean(), body('default_weight').optional().isFloat({ min: 0, max: 10000 }), body('done_seconds').optional().isInt({ min: 0, max: 36000 }).toInt() ];
 
 const setUpdate = [ param('setId').isInt({ min: 1 }).toInt(), body(['weight', 'target_weight']).optional().isFloat({ min: 0, max: 10000 }), body('reps').optional().isInt({ min: 0, max: 10000 }), body('done').optional().isBoolean(), body('target_reps').optional({ values: 'null' }).isString().isLength({ max: 20 }) ];
 

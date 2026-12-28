@@ -567,6 +567,9 @@ body:has(#rest-timer:not([hidden])) #view { padding-bottom: calc(var(--nav-h) + 
 .set-row::before { content: 'S' counter(set); flex: none; width: 24px; font-family: var(--display); font-weight: 600; font-size: 17px; }
 .set-row input { color: var(--text); min-height: 42px; }
 .builder > .btn { justify-self: start; }
+.builder-head h3 { flex: 1; margin: 0; display: flex; align-items: center; gap: 9px; }
+.builder-head h3 .agoge-icon { color: var(--accent); }
+.picks { display: grid; gap: 9px; min-width: 0; }
 
 /* Alimentation */
 .day-nav { display: flex; align-items: center; background: var(--surface); }

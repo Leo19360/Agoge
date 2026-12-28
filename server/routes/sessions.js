@@ -23,9 +23,12 @@ async function getSessionFull(sessionId, userId, { get, all } = db) {
 }
 
 async function updateSessionCounts(session) {
-  const exercises = await db.all('SELECT id, done FROM exercises WHERE session_id = ?', session.id);
+  const exercises = await db.all('SELECT id, done, cardio_seconds FROM exercises WHERE session_id = ?', session.id);
   session.nb_exercises = exercises.length;
   session.done_exercises = exercises.filter(e => Number(e.done)).length;
+  const cardio = exercises.filter(e => e.cardio_seconds);
+  session.nb_cardio = cardio.length;
+  session.cardio_seconds = cardio.reduce((sum, e) => sum + e.cardio_seconds, 0);
   const c = await db.get('SELECT COUNT(*) as c FROM sets WHERE exercise_id IN (SELECT id FROM exercises WHERE session_id = ?)', session.id);
   session.nb_sets = Number(c.c);
   return session;
@@ -76,14 +79,14 @@ router.get('/progress', async (req, res) => {
   }
 });
 
-// Ajoute les exercices d'un programme et leurs séries. Les tailles sont limitées par validators.js.
+// Ajoute les exercices d'un programme et leurs séries. Un cardio a une durée à la place des séries. Les tailles sont limitées par validators.js.
 async function insertExercises(sessionId, exercises, { run } = db) {
   for (const [order, ex] of exercises.entries()) {
     const sets = ex.sets || [];
-    const count = Number(ex.nb_sets) || sets.length || 3;
+    const count = ex.cardio_seconds ? 0 : Number(ex.nb_sets) || sets.length || 3;
     const { lastInsertRowid: exerciseId } = await run(
-      'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order) VALUES (?,?,?,?,?,?)',
-      sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, count, ex.rest_seconds || 90, order
+      'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, cardio_seconds) VALUES (?,?,?,?,?,?,?)',
+      sessionId, db.sanitizeText(ex.name, { maxLength: 255 }) || 'Exercice', ex.muscle_group || null, count, ex.rest_seconds || 90, order, ex.cardio_seconds || null
     );
     for (let i = 0; i < count; i++) {
       const { target_reps: reps, target_weight: weight } = sets[i] || {};
@@ -156,10 +159,14 @@ router.put('/exercises/:exId', validators.exerciseUpdate, async (req, res) => {
     `, req.params.exId, req.userId);
     if (!ex) return res.status(404).json({ error: 'Exercice introuvable' });
 
-    const { done, default_weight } = req.body;
+    const { done, default_weight, done_seconds } = req.body;
 
     if (done !== undefined) {
       await db.run('UPDATE exercises SET done = ? WHERE id = ?', done ? 1 : 0, req.params.exId);
+    }
+
+    if (done_seconds !== undefined && ex.cardio_seconds) {
+      await db.run('UPDATE exercises SET done_seconds = ? WHERE id = ?', done_seconds, req.params.exId);
     }
 
     // "Poids" : pré-remplit les prochaines séries (non terminées) avec ce poids par défaut
@@ -216,7 +223,7 @@ router.post('/:id(\\d+)/reset', validators.idParam('id'), async (req, res) => {
     const session = await db.get('SELECT * FROM sessions WHERE id = ? AND user_id = ?', sessionId, req.userId);
     if (!session) return res.status(404).json({ error: 'Séance introuvable' });
     // Réinitialise le poids des séries sur l'objectif (target_weight) et décoche tout
-    await db.run('UPDATE exercises SET done = 0 WHERE session_id = ?', sessionId);
+    await db.run('UPDATE exercises SET done = 0, done_seconds = 0 WHERE session_id = ?', sessionId);
     await db.run(`
       UPDATE sets s
       JOIN exercises e ON e.id = s.exercise_id
@@ -249,8 +256,8 @@ router.post('/:id(\\d+)/complete', validators.idParam('id'), async (req, res) =>
 
     for (const ex of session.exercises) {
       const exInfo = await db.run(
-        'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done) VALUES (?,?,?,?,?,?,?)',
-        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0
+        'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done, cardio_seconds, done_seconds) VALUES (?,?,?,?,?,?,?,?,?)',
+        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0, ex.cardio_seconds, ex.done_seconds
       );
       for (const set of ex.sets) {
         await db.run(
@@ -261,7 +268,7 @@ router.post('/:id(\\d+)/complete', validators.idParam('id'), async (req, res) =>
     }
 
     // Reset le programme pour la prochaine fois
-    await db.run('UPDATE exercises SET done = 0 WHERE session_id = ?', req.params.id);
+    await db.run('UPDATE exercises SET done = 0, done_seconds = 0 WHERE session_id = ?', req.params.id);
     await db.run(`
       UPDATE sets s
       JOIN exercises e ON e.id = s.exercise_id
@@ -399,8 +406,8 @@ router.post('/:id(\\d+)/finish', async (req, res) => {
     const newId = info.lastInsertRowid;
     for (const ex of session.exercises) {
       const exInfo = await db.run(
-        'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done) VALUES (?,?,?,?,?,?,?)',
-        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0
+        'INSERT INTO exercises (session_id, name, muscle_group, nb_sets, rest_seconds, sort_order, done, cardio_seconds, done_seconds) VALUES (?,?,?,?,?,?,?,?,?)',
+        newId, ex.name, ex.muscle_group, ex.nb_sets, ex.rest_seconds, ex.sort_order, Number(ex.done) ? 1 : 0, ex.cardio_seconds, ex.done_seconds
       );
       for (const set of ex.sets) {
         await db.run(
@@ -412,7 +419,7 @@ router.post('/:id(\\d+)/finish', async (req, res) => {
 
     // Efface la séance active + reset du programme
     await db.run('DELETE FROM active_sessions WHERE user_id = ? AND session_id = ?', req.userId, req.params.id);
-    await db.run('UPDATE exercises SET done = 0 WHERE session_id = ?', req.params.id);
+    await db.run('UPDATE exercises SET done = 0, done_seconds = 0 WHERE session_id = ?', req.params.id);
     await db.run(`
       UPDATE sets s
       JOIN exercises e ON e.id = s.exercise_id

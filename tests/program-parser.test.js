@@ -160,6 +160,17 @@ test('le muscle vient d’Agoge, du nom de l’exercice, sinon du titre', () => 
   assert.equal(list[1].rest_seconds, 75);
 });
 
+test('une durée de cardio devient un minuteur, pas une série', () => {
+  const cases = { 'Course 30 min': 1800, 'Vélo 1h15': 4500, 'Marche inclinée 1h': 3600, 'Tapis 20-30 min': 1800, '45 min de natation': 2700, 'Tapis 12 min 30': 750 };
+  for (const [text, seconds] of Object.entries(cases)) {
+    const [ex] = exercises(text);
+    assert.deepEqual([ex.cardio_seconds, ex.muscle_group, ex.sets], [seconds, 'Cardio', []], text);
+  }
+  assert.equal(sets(exercises('Rameur 5x500m')[0]), '5x500 m');
+  assert.equal(sets(exercises('Gainage 2 min')[0]), '1x2 min');
+  assert.equal(parse('Lundi 18h\nSquat 4x10').sessions[0].name, 'Lundi 18h');
+});
+
 test('un texte qui n’est pas un programme ne crée rien', () => {
   for (const text of ['', '   \n\n', 'Liste de courses : lait, oeufs', 'Rappeler maman demain']) assert.deepEqual(parse(text).sessions, [], text);
 });
@@ -167,7 +178,7 @@ test('un texte qui n’est pas un programme ne crée rien', () => {
 test('ce qui est lu est toujours accepté par le serveur, même avec un texte absurde', async () => {
   const texts = [
     `${'Squat '.repeat(200)} 4x10`, 'Squat 99x10', 'Squat 4x10 par jambe et chaque côté en tenant bien le dos droit', 'Squat 999,99kg 4x999',
-    'Squat 3x10 repos 999min', Array.from({ length: 90 }, (_, i) => `Exercice ${i} 4x10`).join('\n'), '1 '.repeat(5000), `Squat ${'10-'.repeat(300)}`
+    'Squat 3x10 repos 999min', 'Course 999 min\nVélo 1h\nMarche 0 min', Array.from({ length: 90 }, (_, i) => `Exercice ${i} 4x10`).join('\n'), '1 '.repeat(5000), `Squat ${'10-'.repeat(300)}`
   ];
   for (const text of texts) {
     for (const body of parse(text).sessions) {

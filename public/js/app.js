@@ -63,7 +63,7 @@ const App = (() => {
   function showAuth() {
     UI.closeAllModals();
     UI.resetView();
-    SessionsPage.stopRest();
+    SessionsPage.stopTimers();
     $('app').hidden = true;
     $('auth-screen').hidden = false;
     showAuthForm(resetToken() ? 'reset' : 'login');
@@ -75,6 +75,7 @@ const App = (() => {
     $('auth-screen').hidden = true;
     $('app').hidden = false;
     renderRoute();
+    SessionsPage.resumeCardio();
     sync();
     Reminders.sync().catch(() => {});
     CoachPage.watch();
