@@ -7,8 +7,12 @@ AddType font/woff2 .woff2
 AddCharset utf-8 .js .css .json .svg
 
 RewriteEngine On
+RewriteBase /
 # PHP ne reçoit pas toujours l'en-tête de connexion
 RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# Adresse déjà traitée : l'hébergeur la repasse ici avant de lancer PHP, sans ces lignes elle tourne en rond (erreur 500)
+RewriteCond %{ENV:REDIRECT_STATUS} !^$
+RewriteRule ^ - [L]
 # Certificat https demandé par l'hébergeur
 RewriteRule ^\.well-known/ - [L]
 # Le code du serveur, ses réglages et ses sauvegardes ne se lisent jamais depuis internet

@@ -73,7 +73,7 @@ const expect = (name, status, ...args) => check(name, async () => {
   for (const path of ['/agoge/config.php', '/agoge/base.php', '/agoge/data/recipes_seed.json', '/agoge/', '/.htaccess', '/.user.ini', '/default_index.html.bak']) {
     await check(`caché : ${path}`, async () => {
       const res = await send('GET', path);
-      return [[403, 404].includes(res.status) || res.text.includes('<!DOCTYPE html>'), String(res.status)];
+      return [[403, 404].includes(res.status) || (res.status === 200 && res.text.includes('Agoge')), String(res.status)];
     });
   }
   await expect('santé', 200, 'GET', '/api/health');
@@ -109,7 +109,7 @@ const expect = (name, status, ...args) => check(name, async () => {
   await expect('rappels', 200, 'GET', '/api/reminders');
   await check('photo de 5 Mo', async () => {
     const line = 'agoge-essai';
-    const body = Buffer.concat([Buffer.from(`--${line}\r\nContent-Disposition: form-data; name="photo"; filename="p.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`), Buffer.alloc(5e6, 7), Buffer.from(`\r\n--${line}--\r\n`)]);
+    const body = Buffer.concat([Buffer.from(`--${line}\r\nContent-Disposition: form-data; name="date"\r\n\r\n${new Date().toISOString().slice(0, 10)}\r\n--${line}\r\nContent-Disposition: form-data; name="photo"; filename="p.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`), Buffer.alloc(5e6, 7), Buffer.from(`\r\n--${line}--\r\n`)]);
     const res = await send('POST', '/api/body/photos', body, { 'content-type': `multipart/form-data; boundary=${line}` });
     const gone = res.status === 201 ? await send('DELETE', `/api/body/photos/${res.json.id}`) : { status: '-' };
     return [res.status === 201 && gone.status === 200, `${res.status} en ${res.ms} ms, retirée ${gone.status} ${res.status === 201 ? '' : res.text.slice(0, 200)}`];
