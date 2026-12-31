@@ -11,7 +11,8 @@ declare(strict_types=1);
 
 const KEY_HASH = 'EMPREINTE'; // sha256 de la clé
 const SITE = 'ADRESSE'; // https://…
-const APP = __DIR__ . '/agoge';
+const ROOT = __DIR__; // dossier du site, si la page est rangée ailleurs
+const APP = ROOT . '/agoge';
 
 ini_set('display_errors', '0');
 set_time_limit(85);
@@ -40,7 +41,7 @@ function get_code(string $commit): string
         if ($name === '' || str_ends_with($name, '/') || str_contains($name, '..')) continue;
         foreach ($places as $from => $to) {
             if (!str_starts_with($name, $from)) continue;
-            $target = __DIR__ . '/' . $to . substr($name, strlen($from));
+            $target = ROOT . '/' . $to . substr($name, strlen($from));
             if (!is_dir(dirname($target))) mkdir(dirname($target), 0755, true);
             if (file_put_contents("$target.nouveau", $zip->getFromIndex($i)) === false) throw new RuntimeException("Écriture impossible : $name");
             rename("$target.nouveau", $target);
