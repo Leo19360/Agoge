@@ -2,9 +2,13 @@
      node distance.js ADRESSE_IP DOMAINE
    Un compte inventé est créé : à lancer seulement sur une base vide, avant le transfert des données. */
 const http = require('node:http');
+const https = require('node:https');
 const tls = require('node:tls');
 
 const [ip, domain] = process.argv.slice(2);
+// Le certificat du domaine n'existe qu'une fois le domaine dirigé vers cet hébergeur : il n'est pas vérifié ici.
+// L'essai n'envoie que des données inventées.
+const local = process.env.PORT_ESSAI;
 let token = '';
 let failures = 0;
 
@@ -12,10 +16,10 @@ function send(method, path, body, headers = {}) {
   const started = Date.now();
   const content = body === undefined || Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
-    const req = http.request({
-      host: ip, port: Number(process.env.PORT_ESSAI || 80), method, path, timeout: 40000,
+    const req = (local ? http : https).request({
+      host: ip, port: Number(local || 443), servername: domain, rejectUnauthorized: false, method, path, timeout: 40000,
       headers: {
-        host: domain, 'x-forwarded-proto': 'https', 'user-agent': 'Mozilla/5.0', 'content-type': 'application/json',
+        host: domain, 'x-forwarded-proto': 'https', 'user-agent': 'agoge-essai/1.0', 'content-type': 'application/json',
         ...(content ? { 'content-length': content.length } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers
       }
     }, (res) => {
@@ -50,10 +54,12 @@ const expect = (name, status, ...args) => check(name, async () => {
 });
 
 (async () => {
-  await check('http renvoyé vers https', async () => {
-    const res = await send('GET', '/api/health', undefined, { 'x-forwarded-proto': 'http' });
-    return [res.status === 308, `${res.status} ${res.headers.location || ''}`];
-  });
+  await check('http renvoyé vers https', () => new Promise((resolve, reject) => {
+    http.get({ host: ip, port: Number(local || 80), path: '/api/health', headers: { host: domain, 'user-agent': 'agoge-essai/1.0' } }, (res) => {
+      res.resume();
+      resolve([[301, 308].includes(res.statusCode) && String(res.headers.location).startsWith(`https://${domain}/`), `${res.statusCode} ${res.headers.location || ''}`]);
+    }).on('error', reject);
+  }));
   await check('page d’accueil', async () => {
     const res = await send('GET', '/');
     return [res.status === 200 && res.text.includes('Agoge') && /default-src/.test(res.headers['content-security-policy'] || ''), `${res.status} en ${res.ms} ms, en-têtes ${Object.keys(res.headers).join(' ')}`];
@@ -61,7 +67,7 @@ const expect = (name, status, ...args) => check(name, async () => {
   for (const [path, type] of [['/icons/mark-head.svg', 'svg'], ['/icons/icon-192.png', 'png'], ['/js/app.js', 'javascript'], ['/css/style.css', 'css'], ['/sw.js', 'javascript'], ['/manifest.json', 'json'], ['/fonts/barlow-latin-400-normal.woff2', 'font']]) {
     await check(path, async () => {
       const res = await send('GET', path);
-      return [res.status === 200 && (res.headers['content-type'] || '').includes(type), `${res.status} ${res.headers['content-type']} ${res.headers['cache-control']} ${res.headers['x-content-type-options']}`];
+      return [res.status === 200 && (res.headers['content-type'] || '').includes(type), `${res.status} ${res.headers['content-type']} ${res.headers['cache-control']} ${res.headers['x-anubis-action'] || ''} ${res.headers['x-content-type-options']}`];
     });
   }
   for (const path of ['/agoge/config.php', '/agoge/base.php', '/agoge/data/recipes_seed.json', '/agoge/', '/.htaccess', '/.user.ini', '/default_index.html.bak']) {
