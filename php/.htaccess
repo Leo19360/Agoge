@@ -1,0 +1,36 @@
+# Agoge : Apache sert les fichiers du site, PHP répond à tout le reste
+Options -Indexes
+DirectoryIndex index.php
+AddDefaultCharset utf-8
+AddType application/wasm .wasm
+AddType font/woff2 .woff2
+AddCharset utf-8 .js .css .json .svg
+
+RewriteEngine On
+# PHP ne reçoit pas toujours l'en-tête de connexion
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# Certificat https demandé par l'hébergeur
+RewriteRule ^\.well-known/ - [L]
+# Le code du serveur, ses réglages et ses sauvegardes ne se lisent jamais depuis internet
+RewriteRule ^(agoge(/|$)|(.*/)?\.|index\.html$) index.php [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]
+
+# En-têtes des fichiers servis par Apache ; ceux de PHP sont dans agoge/base.php
+<IfModule mod_headers.c>
+  <FilesMatch "\.(?!php$)[A-Za-z0-9]+$">
+    Header set Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://*.openfoodfacts.org https://*.openfoodfacts.net; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Header set Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+    Header set Cross-Origin-Opener-Policy "same-origin"
+    Header set Cross-Origin-Resource-Policy "same-origin"
+    Header set Referrer-Policy "no-referrer"
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    # Le navigateur revérifie chaque fichier : une mise à jour se voit tout de suite
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain application/javascript text/javascript application/json application/manifest+json image/svg+xml application/wasm
+</IfModule>
