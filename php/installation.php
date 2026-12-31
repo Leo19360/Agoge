@@ -3,7 +3,7 @@
    AGOGE - Page d'installation, à retirer une fois le site en place
    1. copie le code depuis GitHub, à une version précise
    2. écrit les réglages (la clé des sessions est tirée au hasard ici, personne ne la voit)
-   3. charge une sauvegarde de la base
+   3. charge une sauvegarde de la base : envoyée ici, ou prise chiffrée sur l'ancien serveur (outil : php/tests/chiffrer.js)
    4. s'efface elle-même
    Rien ne marche sans la clé dont l'empreinte est dans KEY_HASH.
    ============================================ */
@@ -81,6 +81,43 @@ function load_backup(?array $file): string
     return 'Sauvegarde chargée. ' . count_rows();
 }
 
+const COPY_KEY = APP . '/cle-copie.php'; // moitié secrète de la clé, le temps d'une copie
+
+// Donne la moitié publique : elle sert à chiffrer, seul ce serveur peut ouvrir le résultat
+function new_copy_key(): string
+{
+    $pair = sodium_crypto_box_keypair();
+    file_put_contents(COPY_KEY, "<?php\nreturn '" . bin2hex(sodium_crypto_box_secretkey($pair)) . "';\n");
+    chmod(COPY_KEY, 0600);
+    return 'Clé publique : ' . bin2hex(sodium_crypto_box_publickey($pair));
+}
+
+// Fichier : clé publique de l'expéditeur (32), iv (12), sceau (16), sauvegarde chiffrée en AES-256-GCM
+function fetch_copy(string $name, string $sha256): string
+{
+    if (!preg_match('/^[0-9a-f]{32}\.bin$/D', $name)) throw new RuntimeException('Nom de fichier inconnu');
+    if (!is_file(COPY_KEY)) throw new RuntimeException('Clé de copie absente');
+    $call = curl_init(SITE . "/$name");
+    curl_setopt_array($call, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 40, CURLOPT_FAILONERROR => true, CURLOPT_PROTOCOLS_STR => 'https', CURLOPT_USERAGENT => 'agoge-copie/1.0', CURLOPT_HTTPHEADER => ['Accept: */*']]);
+    $data = curl_exec($call);
+    if (!is_string($data)) throw new RuntimeException('Ancien serveur injoignable : ' . curl_error($call));
+    if (!hash_equals($sha256, hash('sha256', $data))) throw new RuntimeException('Le fichier reçu n’est pas celui attendu');
+    $sender = substr($data, 0, 32);
+    $key = hash_hkdf('sha256', sodium_crypto_scalarmult(hex2bin(require COPY_KEY), $sender), 32, 'agoge-copie', $sender);
+    $backup = openssl_decrypt(substr($data, 60), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($data, 32, 12), substr($data, 44, 16));
+    if ($backup === false) throw new RuntimeException('Déchiffrement impossible');
+    $path = APP . '/copie-' . bin2hex(random_bytes(8)) . '.sql.gz';
+    try {
+        file_put_contents($path, $backup);
+        require_once APP . '/app.php';
+        Backup::restore($path);
+    } finally {
+        if (is_file($path)) unlink($path);
+    }
+    unlink(COPY_KEY);
+    return 'Sauvegarde chargée. ' . count_rows();
+}
+
 // Nombre de lignes de chaque table, à comparer avec l'ancien serveur
 function count_rows(): string
 {
@@ -97,6 +134,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             'code' => get_code((string) $_POST['commit']),
             'config' => set_config(array_map(fn($name) => trim((string) ($_POST[$name] ?? '')), ['host' => 'host', 'name' => 'name', 'user' => 'user', 'password' => 'password'])),
             'backup' => load_backup($_FILES['backup'] ?? null),
+            'copy-key' => new_copy_key(),
+            'copy' => fetch_copy((string) ($_POST['file'] ?? ''), (string) ($_POST['sha256'] ?? '')),
             'count' => count_rows(),
             'end' => unlink(__FILE__) ? 'Page d’installation retirée' : 'Retrait impossible',
         };
