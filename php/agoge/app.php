@@ -51,6 +51,12 @@ function run_site(string $public): void
     } catch (Throwable $e) {
         log_error('limites', $e);
     }
+    if (jobs_late()) {
+        later(function () {
+            Schema::prepare();
+            run_jobs();
+        });
+    }
     $response->send();
     if (!later()) return;
     if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();

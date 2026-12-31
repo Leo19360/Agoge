@@ -218,9 +218,24 @@ final class Backup
     }
 }
 
+// Sans tâche cron, les visites font le travail : au plus une fois par minute, après la réponse
+function jobs_late(): bool
+{
+    $mark = jobs_mark();
+    clearstatcache(true, $mark);
+    return is_production() && (int) @filemtime($mark) < time() - 90;
+}
+
+function jobs_mark(): string
+{
+    return env('STATE_DIR', __DIR__ . '/etat') . '/taches';
+}
+
 // Appelé chaque minute par la tâche cron de l'hébergeur
 function run_jobs(): void
 {
+    if (!is_dir(dirname(jobs_mark()))) @mkdir(dirname(jobs_mark()), 0700, true);
+    @touch(jobs_mark());
     // Une sauvegarde longue ne doit pas être lancée deux fois
     $free = fn(string $name) => (int) DB::get('SELECT GET_LOCK(?, 0) AS free', 'agoge ' . env('DB_NAME') . " $name")['free'] === 1;
     foreach ([
