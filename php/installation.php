@@ -68,7 +68,7 @@ function set_config(array $values): string
     ] + require APP . '/config.exemple.php';
     file_put_contents(APP . '/config.php', "<?php\nreturn " . var_export($settings, true) . ";\n");
     chmod(APP . '/config.php', 0600);
-    require APP . '/app.php';
+    require_once APP . '/app.php';
     Schema::prepare();
     return 'Réglages enregistrés, base prête';
 }
@@ -76,9 +76,17 @@ function set_config(array $values): string
 function load_backup(?array $file): string
 {
     if (!$file || $file['error'] !== UPLOAD_ERR_OK) throw new RuntimeException('Aucune sauvegarde reçue');
-    require APP . '/app.php';
+    require_once APP . '/app.php';
     Backup::restore($file['tmp_name']);
-    return 'Sauvegarde chargée : ' . DB::get('SELECT COUNT(*) AS n FROM users')['n'] . ' comptes, ' . DB::get('SELECT COUNT(*) AS n FROM sessions')['n'] . ' séances';
+    return 'Sauvegarde chargée. ' . count_rows();
+}
+
+// Nombre de lignes de chaque table, à comparer avec l'ancien serveur
+function count_rows(): string
+{
+    require_once APP . '/app.php';
+    $counts = array_map(fn($row) => array_values($row)[0], DB::all('SHOW TABLES'));
+    return implode(' | ', array_map(fn($table) => "$table " . DB::get("SELECT COUNT(*) AS n FROM `$table`")['n'], $counts));
 }
 
 $message = '';
@@ -89,6 +97,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             'code' => get_code((string) $_POST['commit']),
             'config' => set_config(array_map(fn($name) => trim((string) ($_POST[$name] ?? '')), ['host' => 'host', 'name' => 'name', 'user' => 'user', 'password' => 'password'])),
             'backup' => load_backup($_FILES['backup'] ?? null),
+            'count' => count_rows(),
             'end' => unlink(__FILE__) ? 'Page d’installation retirée' : 'Retrait impossible',
         };
     } catch (Throwable $e) {
