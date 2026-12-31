@@ -30,3 +30,9 @@ Thumbs.db
 # Netlify (fonctions et cache locaux)
 .netlify/
 
+
+# Version PHP : réglages, sauvegardes et traces du serveur
+php/agoge/config.php
+php/agoge/backups/
+php/agoge/uploads/
+php/agoge/etat/
