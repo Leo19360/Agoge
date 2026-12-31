@@ -61,10 +61,10 @@ const App = (() => {
     if (name === 'login' && resetToken()) history.replaceState(null, '', '/');
   }
 
-  // La présentation s'affiche à l'adresse du site. Un lien précis (une invitation de coach, par exemple)
-  // et l'application installée mènent droit à la connexion.
+  // Sans connexion, on voit la présentation, même en se déconnectant depuis une autre page.
+  // Un lien de coach (invitation, discussion) et l'application installée mènent droit à la connexion.
   const AUTH_ROUTES = { '#/connexion': 'login', '#/inscription': 'register' };
-  const wantsWelcome = () => /^#?\/?$/.test(location.hash) && !WelcomePage.isInstalled();
+  const wantsWelcome = () => !WelcomePage.isInstalled() && !resetToken() && !AUTH_ROUTES[location.hash] && !location.hash.startsWith('#/coach/');
 
   function showAuth() {
     UI.closeAllModals();
@@ -76,7 +76,10 @@ const App = (() => {
     $('auth-screen').hidden = welcome;
     $('auth-back').hidden = WelcomePage.isInstalled();
     window.scrollTo(0, 0);
-    if (welcome) return WelcomePage.render($('welcome-screen'));
+    if (welcome) {
+      history.replaceState(null, '', '/'); // L'adresse de la page quittée ne sert plus
+      return WelcomePage.render($('welcome-screen'));
+    }
     showAuthForm(resetToken() ? 'reset' : AUTH_ROUTES[location.hash] || 'login');
     API.authOptions().then((options) => { $('forgot-link').hidden = !options.password_reset; }).catch(() => {});
   }
