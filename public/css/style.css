@@ -429,6 +429,81 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; padding: 0; a
   .auth-panel { align-self: center; justify-self: center; padding: 40px; }
 }
 
+/* Présentation, avant la connexion */
+.auth-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.welcome { --gutter: max(20px, calc((100vw - 1120px) / 2)); overflow-x: clip; }
+.welcome-top { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: calc(16px + env(safe-area-inset-top, 0px)) var(--gutter) 0; color: var(--on-brand); }
+.welcome-top .brand .mark { --crest: currentColor; }
+.welcome-top .btn, .welcome-end .btn, .welcome-hero .btn-primary { background: #0b0b0c; color: #fff; }
+.welcome-hero { position: relative; display: grid; gap: 38px; padding: calc(100px + env(safe-area-inset-top, 0px)) var(--gutter) 0; background: var(--brand); color: var(--on-brand); overflow: hidden; }
+.welcome-hero::before { content: ''; position: absolute; top: 30px; right: -130px; width: 520px; height: 620px; background: #000; opacity: .2; -webkit-mask: url('/icons/mark-head.svg') center / contain no-repeat, url('/icons/mark-crest.svg') center / contain no-repeat; mask: url('/icons/mark-head.svg') center / contain no-repeat, url('/icons/mark-crest.svg') center / contain no-repeat; }
+.welcome-hero > * { position: relative; }
+.welcome-hero > * { min-width: 0; }
+.welcome-hero h1 { font-size: clamp(46px, 15vw, 92px); line-height: .96; }
+[data-theme="marbre"] .welcome-hero h1, [data-theme="arene"] .welcome-hero h1 { font-size: clamp(32px, 10vw, 66px); }
+.welcome-hero h1 span { display: block; }
+.welcome-hero h1 + p { margin-top: 16px; max-width: 36ch; font-size: 19px; font-weight: 500; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.welcome-actions .btn { min-height: 52px; padding-inline: 22px; font-size: 17px; }
+.welcome-actions .btn:not(.btn-primary) { background: none; box-shadow: inset 0 0 0 2px currentColor; }
+.phone { justify-self: center; width: min(320px, 84vw); height: 430px; padding: 10px 10px 0; background: #000; border-radius: 44px 44px 0 0; box-shadow: 0 0 0 1px rgb(255 255 255 / .22); overflow: hidden; }
+.phone-screen { height: 100%; padding: 20px 14px 0; background: var(--bg); color: var(--text); border-radius: 34px 34px 0 0; overflow: hidden; }
+.phone .brand { margin: 0 0 14px 4px; }
+.phone .hero { margin-bottom: 12px; padding: 18px; }
+.phone .hero h2 { font-size: 34px; }
+.phone .hero::after { right: -60px; width: 230px; }
+.phone .panel { margin-bottom: 12px; padding: 14px 16px; }
+.phone .panel-head { min-height: 0; margin-bottom: 8px; }
+.welcome-features { display: grid; gap: 64px; padding: 64px var(--gutter); }
+.feature { display: grid; gap: 24px; align-items: center; }
+.feature > * { min-width: 0; }
+.feature-text h2, .welcome-install h2, .welcome-end h2 { font-family: var(--display-title); font-size: clamp(36px, 8vw, 52px); letter-spacing: 0; }
+.feature-text p { margin-top: 12px; max-width: 48ch; font-size: 18px; color: var(--dim); }
+.feature-text ul { display: grid; gap: 8px; margin-top: 16px; font-weight: 600; }
+.feature-text li { display: flex; align-items: center; gap: 10px; }
+.feature-text li .agoge-icon { color: var(--accent); }
+.feature-preview { padding: 20px; background: var(--surface); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 30px), calc(100% - 30px) 100%, 0 100%); overflow: hidden; }
+.feature-preview:has(.muscle) { padding: 0; }
+.feature-preview .messages { margin: 0; }
+.feature-preview .bubble { background: var(--raised); }
+.welcome-rest { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 16px 48px 14px 18px; background: var(--raised); }
+.welcome-rest .bar { position: absolute; inset: 0 0 auto; height: 4px; background: var(--line); }
+.welcome-rest span { color: var(--dim); }
+.welcome-rest strong { font-family: var(--display); font-size: 32px; line-height: 1; }
+.welcome-install { padding: 60px var(--gutter); background: var(--surface); }
+.welcome-install > p { margin: 12px 0 22px; max-width: 58ch; font-size: 18px; color: var(--dim); }
+.welcome-install > .btn { margin-bottom: 22px; }
+.install-guide { margin-top: 22px; }
+.install-guide:not(.is-chosen) { display: none; }
+.install-guide h3 { font-size: 26px; }
+.install-guide ol { display: grid; gap: 20px; margin-top: 18px; }
+.install-guide li { display: flex; gap: 16px; }
+.install-guide i { display: grid; place-items: center; flex: none; width: 52px; height: 52px; background: var(--raised); color: var(--accent); border-radius: 12px; font-size: 24px; }
+.install-guide li div { display: grid; align-content: center; gap: 2px; min-width: 0; }
+.install-guide li b { font-size: 17px; }
+.install-guide li span { color: var(--dim); font-size: 15px; }
+.welcome-end { display: grid; gap: 24px; align-items: center; padding: 60px var(--gutter) calc(60px + var(--safe-b)); background: var(--brand); color: var(--on-brand); }
+.welcome-end .mark { width: 120px; height: 120px; }
+.welcome-end p { margin-top: 12px; max-width: 46ch; font-size: 18px; }
+.welcome-end .btn { margin-top: 22px; min-height: 52px; padding-inline: 24px; }
+.welcome-login { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+@media (min-width: 900px) {
+  .welcome-hero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: min(100dvh, 780px); padding-top: 110px; }
+  .welcome-hero > div:first-of-type { align-self: center; padding-bottom: 60px; }
+  .welcome-hero::before { top: -30px; right: auto; left: 34%; width: 760px; height: 900px; }
+  .phone { align-self: end; width: 350px; height: 600px; }
+  .welcome-features { gap: 96px; padding-block: 100px; }
+  .feature { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 72px; }
+  .feature:nth-child(even) .feature-text { order: 1; }
+  .feature-preview { padding: 28px; }
+  .welcome-install { padding-block: 84px; }
+  .welcome-install .chips { display: none; }
+  .install-guides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; }
+  .install-guide:not(.is-chosen) { display: block; }
+  .welcome-end { grid-template-columns: auto 1fr; gap: 64px; padding-block: 80px; }
+  .welcome-end .mark { width: 240px; height: 240px; }
+}
+
 /* Accueil */
 .hero {
   position: relative;
