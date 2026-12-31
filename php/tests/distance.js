@@ -19,7 +19,7 @@ function send(method, path, body, headers = {}) {
     const req = (local ? http : https).request({
       host: ip, port: Number(local || 443), servername: domain, rejectUnauthorized: false, method, path, timeout: 40000,
       headers: {
-        host: domain, 'x-forwarded-proto': 'https', 'user-agent': 'agoge-essai/1.0', 'content-type': 'application/json',
+        host: domain, 'x-forwarded-proto': 'https', 'user-agent': 'agoge-essai/1.0', accept: '*/*', 'content-type': 'application/json',
         ...(content ? { 'content-length': content.length } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers
       }
     }, (res) => {
@@ -55,7 +55,7 @@ const expect = (name, status, ...args) => check(name, async () => {
 
 (async () => {
   await check('http renvoyé vers https', () => new Promise((resolve, reject) => {
-    http.get({ host: ip, port: Number(local || 80), path: '/api/health', headers: { host: domain, 'user-agent': 'agoge-essai/1.0' } }, (res) => {
+    http.get({ host: ip, port: Number(local || 80), path: '/api/health', headers: { host: domain, 'user-agent': 'agoge-essai/1.0', accept: '*/*' } }, (res) => {
       res.resume();
       resolve([[301, 308].includes(res.statusCode) && String(res.headers.location).startsWith(`https://${domain}/`), `${res.statusCode} ${res.headers.location || ''}`]);
     }).on('error', reject);
