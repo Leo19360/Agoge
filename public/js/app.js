@@ -2,6 +2,7 @@
    AGOGE - Démarrage, connexion et navigation
    Adresses : #/accueil, #/seances, #/seances/12, #/progression, #/alimentation, #/physique, #/profil,
    #/coach, #/coach/CODE (invitation), #/coach/chat/12
+   Sans connexion : / (présentation), #/connexion, #/inscription
    ============================================ */
 const App = (() => {
   const { on, toast } = UI;
@@ -60,18 +61,33 @@ const App = (() => {
     if (name === 'login' && resetToken()) history.replaceState(null, '', '/');
   }
 
+  // Sans connexion, on voit la présentation, même en se déconnectant depuis une autre page.
+  // Un lien de coach (invitation, discussion) et l'application installée mènent droit à la connexion.
+  const AUTH_ROUTES = { '#/connexion': 'login', '#/inscription': 'register' };
+  const wantsWelcome = () => !WelcomePage.isInstalled() && !resetToken() && !AUTH_ROUTES[location.hash] && !location.hash.startsWith('#/coach/');
+
   function showAuth() {
     UI.closeAllModals();
     UI.resetView();
     SessionsPage.stopTimers();
     $('app').hidden = true;
-    $('auth-screen').hidden = false;
-    showAuthForm(resetToken() ? 'reset' : 'login');
+    const welcome = wantsWelcome();
+    $('welcome-screen').hidden = !welcome;
+    $('auth-screen').hidden = welcome;
+    $('auth-back').hidden = WelcomePage.isInstalled();
+    window.scrollTo(0, 0);
+    if (welcome) {
+      history.replaceState(null, '', '/'); // L'adresse de la page quittée ne sert plus
+      return WelcomePage.render($('welcome-screen'));
+    }
+    showAuthForm(resetToken() ? 'reset' : AUTH_ROUTES[location.hash] || 'login');
     API.authOptions().then((options) => { $('forgot-link').hidden = !options.password_reset; }).catch(() => {});
   }
 
   function showApp(user) {
     if (user && user.theme) ThemeManager.apply(user.theme);
+    if (AUTH_ROUTES[location.hash]) history.replaceState(null, '', '#/accueil');
+    $('welcome-screen').hidden = true;
     $('auth-screen').hidden = true;
     $('app').hidden = false;
     renderRoute();
@@ -153,7 +169,7 @@ const App = (() => {
   // ---------- DÉMARRAGE ----------
   async function init() {
     setupAuth();
-    window.addEventListener('hashchange', () => (resetToken() ? showAuth() : renderRoute()));
+    window.addEventListener('hashchange', () => (resetToken() || $('app').hidden ? showAuth() : renderRoute()));
     window.addEventListener('agoge:logout', showAuth);
     window.addEventListener('online', updateOnlineState);
     window.addEventListener('offline', updateOnlineState);
