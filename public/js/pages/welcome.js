@@ -84,18 +84,60 @@ const WelcomePage = (() => {
     <div class="panel-head"><h3>Poids</h3><span class="muted">+2 kg sur 30 jours</span></div>
     <div class="chart-box" data-welcome-chart></div>`;
 
+  // Une demande de repas et la réponse du coach, comme dans la discussion
   const chat = () => html`
-    <ul class="messages">
-      <li class="message"><div class="bubble"><p>Belle séance. On monte à 72,5 kg la prochaine fois ?</p></div></li>
-      <li class="message is-mine"><div class="bubble"><p>Allez, je tente.</p></div></li>
-      <li class="message"><div class="bubble"><p class="bubble-title">${icon('dumbbell')} <b>Pecs et épaules</b></p><p class="muted">4 exercices, 14 séries</p></div></li>
-    </ul>`;
+    <div class="feature-preview" aria-hidden="true" inert>
+      <ul class="messages">
+        <li class="message is-mine"><div class="bubble"><p class="bubble-title">${icon('bowlFood')} <b>Demande de repas</b></p><p>Une idée de dîner simple après la séance ?</p></div></li>
+        <li class="message"><div class="bubble">
+          <p class="bubble-title">${icon('star')} <b>Poulet, riz et brocoli</b></p>
+          <ul class="bubble-rows">
+            <li><span>Poulet blanc cuit</span><span>160 g</span></li>
+            <li><span>Riz blanc cuit</span><span>250 g</span></li>
+            <li><span>Brocoli cuit</span><span>150 g</span></li>
+          </ul>
+          <p class="muted">623 kcal · P 59, G 81, L 5</p>
+          <span class="btn btn-small btn-primary">Ajouter</span>
+        </div></li>
+        <li class="message is-mine"><div class="bubble"><p>Parfait, merci coach.</p></div></li>
+      </ul>
+    </div>`;
+
+  const COACHING = [
+    { title: 'Tu es athlète', intro: "Tu décides de ce que ton coach voit.", items: [
+      ['star', 'Demande des repas', "Ton coach t'en propose, tu les ajoutes à ton journal."],
+      ['dumbbell', 'Envoie tes séances terminées', 'Charges et répétitions comprises.'],
+      ['bowlFood', "Partage une journée d'alimentation", 'Avec tes calories et tes macros.'],
+      ['weightScale', 'Montre ton évolution', 'Poids, mensurations et photos.']
+    ] },
+    { title: 'Tu es coach', intro: 'Invite tes athlètes avec un code.', items: [
+      ['dumbbell', 'Envoie des séances', "L'athlète les retrouve avec les siennes, et reçoit tes modifications."],
+      ['bowlFood', 'Propose des repas', 'Aliments, quantités et macros déjà calculées.'],
+      ['sliders', 'Fixe les objectifs du jour', "Calories et macros, différents les jours de repos si tu veux."],
+      ['camera', 'Échange messages et photos', 'Une discussion par athlète.']
+    ] }
+  ];
+
+  const coaching = () => html`
+    <section class="welcome-coach">
+      <h2>Coach et athlète, reliés</h2>
+      <p>Un code suffit pour relier deux comptes. Ensuite, tout se passe dans une discussion privée : ce que le coach envoie, l'athlète l'ajoute à son compte d'un geste.</p>
+      <div class="coach-sides">
+        ${COACHING.map((side) => html`
+          <div class="coach-side">
+            <h3>${side.title}</h3>
+            <p class="muted">${side.intro}</p>
+            <ul>${side.items.map(([name, title, detail]) => html`<li><i>${icon(name)}</i><div><b>${title}</b><span>${detail}</span></div></li>`)}</ul>
+          </div>`)}
+        ${chat()}
+      </div>
+      <p class="coach-lock">${icon('lock')} Messages et photos sont chiffrés : Agoge ne peut pas les lire.</p>
+    </section>`;
 
   const FEATURES = [
     { title: 'Tes séances', preview: workout, text: "Crée tes programmes ou colle ceux de tes notes. Coche tes séries, le minuteur gère le repos, et tu retrouves tes charges de la dernière fois.", points: ['Programmes, cardio et minuteur', 'Progression exercice par exercice'] },
     { title: 'Tes repas', preview: food, text: "Cherche un aliment ou scanne son code-barres : calories, protéines, glucides et lipides se comptent tout seuls.", points: ['Objectifs calculés selon ton profil', "Recettes et suivi de l'eau"] },
-    { title: 'Ton physique', preview: body, text: "Note ton poids et tes mensurations, ajoute des photos et compare-les. Tu vois ce qui change vraiment.", points: ['Courbe de poids', 'Photos avant / après'] },
-    { title: 'Ton coach', preview: chat, text: "Relie ton compte à celui de ton coach avec un code. Il t'envoie séances et objectifs, et ne voit que ce que tu choisis de lui montrer.", points: ['Discussion privée et chiffrée', 'Tu peux aussi coacher tes athlètes'] }
+    { title: 'Ton physique', preview: body, text: "Note ton poids et tes mensurations, ajoute des photos et compare-les. Tu vois ce qui change vraiment.", points: ['Courbe de poids', 'Photos avant / après'] }
   ];
 
   // ---------- PAGE ----------
@@ -127,8 +169,9 @@ const WelcomePage = (() => {
           </div>
           <div class="feature-preview" aria-hidden="true" inert>${f.preview()}</div>
         </section>`)}
-      <p class="hint">Aperçus avec des données d'exemple.</p>
     </div>
+
+    ${coaching()}
 
     <section class="welcome-install" id="welcome-install">
       <h2>Mets Agoge sur ton écran d'accueil</h2>
@@ -154,6 +197,7 @@ const WelcomePage = (() => {
         <p>À Sparte, l'agogé était l'entraînement qui formait les guerriers. Ici, c'est toi qui fixes le programme.</p>
         <a class="btn" href="#/inscription">Créer mon compte</a>
         <p>Déjà inscrit ? <a class="welcome-login" href="#/connexion">Se connecter</a></p>
+        <p class="welcome-note">Les aperçus de cette page montrent des données d'exemple.</p>
       </div>
     </section>`;
 
